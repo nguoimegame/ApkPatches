@@ -1,3 +1,11 @@
+> **Cập nhật 2026-11-26 (khi làm xong bản đầu), những chỗ thực tế khác bản nháp bên dưới:**
+> - Khóa ký Waze là `D:/Jaecoo/morphe-data/morphe.keystore` (mặc định của Morphe, `CN=Morphe`), không có `D:/Jaecoo/waze-patch/`. Chứng chỉ khớp bản trên kho.
+> - Google Maps không dùng bộ vá cộng đồng: chủ xe đã tự vá bằng `D:/Jaecoo/patches-1.2.0.mpp` (bản vá "Google Maps for MicroG-RE-BYD") và khóa `D:/Jaecoo/gmaps-morphe.keystore`. Không tạo khóa mới. Vá từ APK APKPure gốc `com.google.android.apps.maps`; bản vá của repo này có tên gói gốc và chạy trước bản vá đổi tên.
+> - Entry point extension là `install(Application)` rồi `setIds(String)` (không phải `install(app, String[])`). Google Maps gắn vào cuối constructor của `GoogleMapsApplication` vì lớp đó không có `onCreate`.
+> - Không có script `tools/patch_apk.py`: dùng thẳng CLI, xem `docs/how-to-patch.md`.
+> - Vietmap: CLI ghép xapk thành một APK (không giữ split như bản cũ). Mở được trên emulator; cài đè lên bản split trên xe chưa thử.
+> - Danh sách ẩn của Google Maps mới có id màn bản đồ; id màn dẫn đường còn thiếu.
+
 # Project ApkPatches: vá APK bản đồ cho head unit Jaecoo
 
 Ngày 2026-11-25. Trạng thái: bản nháp, chờ duyệt. Khi repo mới được tạo, file này chuyển sang

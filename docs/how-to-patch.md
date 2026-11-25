@@ -27,7 +27,7 @@ Cùng một keystore thì bản mới cập nhật đè được lên bản cũ 
 - Extension: thư mục `extensions/<tên>/` (build.gradle.kts khai `extension { name = "extensions/<tên>.mpe" }`),
   trong bản vá gọi `extendWith("extensions/<tên>.mpe")`.
 - Fingerprint: xem docs của morphe-patcher (`docs/2_2_1_fingerprinting.md`). Tìm chỗ vá khi app đổi bản:
-  `dex.py` (trong JaecooApp/tools/waze-patch).
+  `dex.py` (`tools/dex.py`).
 - Chèn lời gọi vào hàm: dùng `cloneParameters()`; sau đó `p0` (this) được sao sang thanh ghi cũ, nên p0 dùng
   được như thanh ghi trống. Gọi hàm cần `this` trước rồi mới ghi đè p0.
 - Chế độ dò của `ClusterChrome`: `adb logcat -s ApkPatches` in cây view (dòng `dump`) lần đầu app lên display phụ.
