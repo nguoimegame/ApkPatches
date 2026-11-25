@@ -1,0 +1,115 @@
+# Vá VIETMAP LIVE để JaecooApp đọc cảnh báo giao thông
+
+Chuyển từ JaecooApp (`tools/vietmap-patch`, apktool) sang repo này 2026-11-26.
+
+## Vì sao phải vá
+
+JaecooApp ≤ 4.8.25 lấy tốc độ giới hạn và cảnh báo của Vietmap bằng cách host widget màn hình chính
+`VMAlertWidgetProvider` (đường này đã bỏ). **Vietmap 3.4.4 (versionCode 179327630)
+đã xoá toàn bộ widget màn hình chính**: không còn package `vn.vietmap.live.homewidget`, không còn
+receiver `appwidget-provider` trong manifest, không còn layout `alerts_layout`/`alerts_large_layout`,
+và `VMBluetoothService` không còn bộ đếm 1 giây gọi `AppWidgetManager.updateAppWidget`.
+
+Widget nổi vẫn còn, nhưng đó là View riêng Vietmap gắn vào `WindowManager` (loại 2038, flags 24 =
+`NOT_TOUCHABLE|NOT_FOCUSABLE`, `vn/vietmap/live/b.java`), dịch vụ trợ năng không đọc được.
+Android Auto (`VIETMAPLiveAndroidAutoService`) chỉ nhận host trong danh sách cho phép ở bản release.
+
+## Bản vá làm gì
+
+Phần Flutter gửi mọi giá trị của widget nổi cho phía Java qua **một hàm**:
+`MainActivity.onMethodCall(MethodCall, Result)`. Các lệnh liên quan (3.4.4):
+
+| Lệnh | Tham số |
+|---|---|
+| `updateSpeedLimit` | Integer, km/h, 0 = không có |
+| `updateCurrentSpeed` | Integer, km/h |
+| `overSpeedLimit` | đang vượt tốc độ |
+| `updateUpcommingAlerts` | List chuỗi JSON `{image (base64), distance (m), speedLimit}` |
+| `updateStickyAlerts` | List chuỗi JSON `{image hoặc imageBase64, distance}` |
+| `updateManeuver` | chuỗi JSON `{iconId, distance}` hoặc null (hết rẽ) |
+| `updateNavigatingMode` | Boolean |
+| `showFloatingView`, `hideFloatingView` | |
+
+Bản vá chèn một lệnh ở đầu `onMethodCall`:
+
+```smali
+invoke-static/range {p0 .. p1}, Lcom/example/jaecooapp/vietmaptap/VietmapTap;->onCall(Landroid/content/Context;Ljava/lang/Object;)V
+```
+
+và thêm `classesN.dex` mới dịch từ [`extensions/vietmap/.../VietmapTap.java`](../extensions/vietmap/src/main/java/com/example/jaecooapp/vietmaptap/VietmapTap.java),
+[`VietmapManeuvers.java`](../extensions/vietmap/src/main/java/com/example/jaecooapp/vietmaptap/VietmapManeuvers.java) và
+`NavInfoClient.java` (bản sao của `JaecooApp/tools/navinfo/NavInfoClient.java`, giữ giống hệt).
+
+- `VietmapTap` là adapter: đọc tên lệnh và tham số của `MethodCall` (lớp bị làm rối; tìm field theo kiểu: một `String`,
+  một `Object`), đổi `updateSpeedLimit`, `updateCurrentSpeed`, `updateUpcommingAlerts` (giải mã icon base64 ngay ở
+  đây), `updateNavigatingMode`, `updateManeuver` thành setter của `NavInfoClient`. **Mọi hiểu biết về một bản Vietmap nằm trong file
+  này** (và `VietmapManeuvers`, bảng `iconId` → `Maneuver`; `iconId` lạ thành `UNKNOWN` và đi kèm `maneuver_raw`): Vietmap đổi tên lệnh thì chỉ sửa nó rồi build lại bản vá, không phải phát hành lại JaecooApp.
+- `NavInfoClient` (dùng chung cho mọi app vá) gửi snapshot cho JaecooApp theo
+  [hợp đồng navinfo](https://github.com/nguoimegame/JaecooApp/blob/beta/docs/navinfo-contract.md): ngay khi có giá trị đổi và mỗi 1 giây; không gọi được JaecooApp thì thử
+  lại sau 10 giây. Mọi lỗi đều bị nuốt để không làm hỏng Vietmap, nhưng được ghi logcat một lần với tag
+  `JaecooTap`: "started", "JaecooApp reached", "cannot reach JaecooApp…", "JaecooApp refused…" hoặc "tap failed".
+
+Bản vá giờ cũng gửi chỉ dẫn rẽ (`updateManeuver` → `maneuver` + `maneuver_raw` trong snapshot navinfo). `iconId` chưa có trong
+bảng sẽ thành `UNKNOWN`; đọc log từ xa (`JaecooServer/logserver/`) tìm dòng "unknown maneuver" để biết id cần bổ sung vào `VietmapManeuvers`.
+
+Bản vá còn thêm `<package android:name="com.example.jaecooapp"/>` vào `<queries>` của manifest
+(bản vá resource của Morphe sửa manifest). **Thiếu bước này thì không chạy:**
+Vietmap target SDK 36 nên từ Android 11 nó không thấy provider của app khác chưa khai báo, lời gọi
+báo "Unknown authority" (đã gặp trên emulator; `dumpsys package queries` không có JaecooApp trong
+danh sách của `vn.vietmap.live`).
+
+Phía JaecooApp: `NavInfoProvider` nhận, `navinfo/NavHub` chọn nguồn, các sink trong `display/NavSinks.kt` đưa ra
+cụm đồng hồ (biển tốc độ, widget `AlertBadgeView` trên bản đồ đang chiếu) và HUD; tab Hiển thị vẽ cùng widget đó.
+
+Bản vá cũ (≤ JaecooApp 4.8.27, gửi method `"vietmap"`) không còn được JaecooApp mới nhận: cập nhật JaecooApp và
+Vietmap vá cùng lúc.
+
+## Tạo bản vá (repo ApkPatches)
+
+Bản vá nằm ở `patches/.../vietmap/VietmapPatches.kt` (lời gọi chèn vào `MainActivity.onMethodCall` và
+`<queries>` của manifest) và `extensions/vietmap/` (VietmapTap, VietmapManeuvers, NavInfoClient). Cách build và
+chạy CLI: [how-to-patch.md](how-to-patch.md).
+
+```
+java -jar morphe-desktop-2.3.0-all.jar patch --patches=patches/build/libs/patches-1.0.0.mpp   --keystore=D:/Jaecoo/vietmap-patch/vietmap-patch.jks --keystore-password=<mật khẩu trong password.txt>   --keystore-entry-alias=vietmap-patch --keystore-entry-password=<cùng mật khẩu>   --enable="Vietmap navinfo" --exclusive --out=D:/Jaecoo/apkpatches-out/vietmap-arm64.apk   "D:/Jaecoo/VIETMAP+LIVE+-+MiMi+AI_3.4.4_APKPure (1).xapk"
+```
+
+File xapk arm64 là bản `(1)` (có `config.arm64_v8a.apk`); bản không có `(1)` là armeabi-v7a. CLI ghép các split thành
+**một APK** trước khi vá, khác cách cũ (vá base và giữ split). Chữ ký (`7a11cf3d…4375`) và tên gói giống bản trên kho.
+
+**Giữ `D:\Jaecooietmap-patch\` (keystore + mật khẩu).** Ký bằng key khác thì không cài đè được.
+
+## Cài lên xe
+
+APK ra là một file (không phải xapk). Cài qua JaecooApp (Cài từ điện thoại) hoặc `adb install -r`. Lần đầu và mỗi lần cập
+nhật nên gỡ Vietmap trước (mất đăng nhập): 2026-11-02 bản cũ cài đè lên bản vá trước làm Vietmap tự đóng trên xe.
+**Chưa biết** cài một APK ghép đè lên bản cài split cũ trên xe có ổn không.
+
+## Kiểm tra trên xe
+
+```bash
+adb logcat -s JaecooTap
+```
+
+Phải thấy "started, sending to JaecooApp" rồi "JaecooApp reached". Tab Hiển thị ghi "Đọc từ Vietmap Live" và vẽ biển, cảnh báo.
+
+Trên emulator API 30 (C5Automative) Vietmap chạy được nhờ dịch ARM, nhưng phải mở emulator với
+`-gpu swiftshader_indirect -feature GLESDynamicVersion`, không thì Mapbox chết vì thiếu OpenGL ES 3.
+Vietmap đòi đăng nhập mới chạy bản đồ và cảnh báo.
+
+## Rủi ro và chỗ chưa kiểm chứng
+
+- Đăng nhập Google/Facebook/Apple trong Vietmap có thể hỏng vì OAuth gắn với chữ ký gốc.
+- Chưa biết phía Dart có tự kiểm tra chữ ký không (có đọc `buildSignature` của package_info).
+- Lệnh Dart gửi khi nào (mỗi giây hay chỉ khi đổi) chưa đo trên xe; nhịp 1 giây của `VietmapTap`
+  không phụ thuộc vào đó.
+- APKPure có hai file xapk 3.4.4 cùng APK chính (giống từng byte): một file có split `armeabi_v7a`, file kia
+  (`...3.4.4_APKPure (1).xapk`) có `arm64_v8a` + `xxhdpi` + `vi`. Bản arm64 đã vá:
+  `D:\Jaecoo\VIETMAP_3.4.4_arm64_patch\VIETMAP_3.4.4_jaecoo_patch_arm64.xapk` (thêm `config.mdpi` ký cùng key).
+  Bản arm64 không chạy được trên emulator x86: trình dịch ARM gặp lệnh không hỗ trợ trong Flutter (SIGILL);
+  trên emulator dùng bản `armeabi_v7a`.
+- Chỉ dùng cho xe của mình; không phát tán APK Vietmap đã sửa.
+
+## Kiểm tra bảng hướng rẽ
+
+Bảng `iconId` → `Maneuver` có test JVM (`./gradlew :extensions:vietmap:test`); `VietmapManeuversTest.java` không vào dex của bản vá.

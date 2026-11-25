@@ -25,4 +25,13 @@ object Constants {
         appIconColor = 0x34A853,
         targets = listOf(AppTarget(version = "26.38.01.980791571")),
     )
+
+    /** VIETMAP LIVE 3.4.4 (APKPure xapk). */
+    val COMPATIBILITY_VIETMAP = Compatibility(
+        name = "VIETMAP LIVE",
+        packageName = "vn.vietmap.live",
+        apkFileType = ApkFileType.XAPK,
+        appIconColor = 0x1565C0,
+        targets = listOf(AppTarget(version = "3.4.4")),
+    )
 }
