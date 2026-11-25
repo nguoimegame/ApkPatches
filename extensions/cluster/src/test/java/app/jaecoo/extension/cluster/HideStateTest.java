@@ -106,7 +106,20 @@ public class HideStateTest {
         state.apply(true, nodes("Speedometer", speed));
         assertEquals(GONE, speed.visibility);
         state.apply(false, nodes("Speedometer", speed));
-        assertEquals(INVISIBLE, speed.visibility);
+        // The app showed it on the cluster, so it stays shown when the window is back.
+        assertEquals(VISIBLE, speed.visibility);
+    }
+
+    @Test
+    public void viewTheAppShowsOnTheClusterStaysShownAfterReturn() {
+        FakeNode endButton = new FakeNode(GONE); // hidden by the app before navigation
+        HideState<FakeNode> state = newState();
+        state.apply(true, nodes("imgEndNavButton", endButton));
+        endButton.visibility = VISIBLE; // navigation starts, the app shows the button
+        state.apply(true, nodes("imgEndNavButton", endButton));
+        assertEquals(GONE, endButton.visibility);
+        state.apply(false, nodes("imgEndNavButton", endButton));
+        assertEquals(VISIBLE, endButton.visibility);
     }
 
     @Test

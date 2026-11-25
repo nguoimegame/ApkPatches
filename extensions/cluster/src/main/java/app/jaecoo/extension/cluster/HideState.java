@@ -10,7 +10,7 @@ import java.util.WeakHashMap;
  * type so it can be tested on the JVM; {@link ClusterChrome} uses it with {@code android.view.View}.
  *
  * On a secondary display (the instrument cluster) every listed view is set to GONE. Its
- * visibility before that is remembered the first time, so moving the window back to the main
+ * visibility before that is remembered (the latest value the app gave it), so moving the window back to the main
  * display returns it exactly as the app left it. A view that is already GONE is never touched,
  * so calling this from a layout listener does not start a layout loop. Views are held weakly:
  * one the app throws away is simply forgotten.
@@ -46,11 +46,13 @@ final class HideState<T> {
 
     private void hide(T view) {
         int now = access.visibility(view);
-        if (!original.containsKey(view)) {
-            original.put(view, now);
-        }
         if (now != GONE) {
+            // The app (re)set this view since we last looked, so that is what it wants to see
+            // when the window is back on the main display; also covers the first time.
+            original.put(view, now);
             access.setVisibility(view, GONE);
+        } else if (!original.containsKey(view)) {
+            original.put(view, GONE);
         }
     }
 
