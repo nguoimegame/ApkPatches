@@ -13,4 +13,16 @@ object Constants {
         appIconColor = 0x33CCFF,
         targets = listOf(AppTarget(version = "5.24.5.0")),
     )
+
+    /**
+     * Google Maps from APKPure (package com.google.android.apps.maps). The microG patch of the
+     * community bundle renames it to app.morphe.android.apps.maps; this one runs before the rename.
+     */
+    val COMPATIBILITY_GOOGLE_MAPS = Compatibility(
+        name = "Google Maps",
+        packageName = "com.google.android.apps.maps",
+        apkFileType = ApkFileType.APK,
+        appIconColor = 0x34A853,
+        targets = listOf(AppTarget(version = "26.38.01.980791571")),
+    )
 }

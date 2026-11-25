@@ -6,6 +6,7 @@ import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.Patch
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.cloneParameters
+import com.android.tools.smali.dexlib2.Opcode
 import app.morphe.patcher.util.numberOfParameterRegistersLogical
 
 private const val EXTENSION_CLASS = "Lapp/jaecoo/extension/cluster/ClusterChrome;"
@@ -20,6 +21,8 @@ fun clusterChromePatch(
     compatibility: Compatibility,
     applicationClass: String,
     hiddenIds: List<String>,
+    /** True when the class has no onCreate of its own: hook the end of its constructor instead. */
+    atConstructorEnd: Boolean = false,
 ): Patch = patch(
     name = name,
     description = "Hide parts of the screen that need touch while the app is shown on the instrument cluster.",
@@ -30,6 +33,22 @@ fun clusterChromePatch(
     extendWith("extensions/cluster.mpe")
 
     execute {
+        if (atConstructorEnd) {
+            val constructor = Fingerprint(
+                definingClass = applicationClass,
+                name = "<init>",
+                returnType = "V",
+                parameters = listOf(),
+            ).method
+            val instructions = constructor.implementation!!.instructions
+            val last = instructions.size - 1
+            check(instructions.count { it.opcode == Opcode.RETURN_VOID } == 1 && instructions.last().opcode == Opcode.RETURN_VOID) {
+                "$applicationClass.<init> must end with a single return-void"
+            }
+            // `this` is initialised by the super call; p0 is not read again after the last call.
+            constructor.addInstructions(last, hookSmali(hiddenIds))
+            return@execute
+        }
         val onCreate = Fingerprint(
             definingClass = applicationClass,
             name = "onCreate",
@@ -42,12 +61,14 @@ fun clusterChromePatch(
         onCreate.method.cloneParameters().apply {
             addInstructions(
                 numberOfParameterRegistersLogical,
-                """
-                    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->install(Landroid/app/Application;)V
-                    const-string p0, "${hiddenIds.joinToString(",")}"
-                    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setIds(Ljava/lang/String;)V
-                """,
+                hookSmali(hiddenIds),
             )
         }
     }
 }
+
+private fun hookSmali(hiddenIds: List<String>) = """
+    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->install(Landroid/app/Application;)V
+    const-string p0, "${hiddenIds.joinToString(",")}"
+    invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->setIds(Ljava/lang/String;)V
+"""
