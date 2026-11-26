@@ -30,6 +30,28 @@ hạ minSdk cho bằng APK chính nếu khác, ký lại cùng khóa. Mật kh�
 `APKPATCHES_KS_PASS`. Ví dụ và giới hạn: [chatgpt.md](chatgpt.md). Test của script:
 `python -I -m unittest discover -s tools -p "test_*.py"`.
 
+## Test trên emulator
+
+Chuẩn test: hai AVD trong `~/.android/avd`. Chưa có emulator x86 nào chạy được cả 4 app.
+
+| AVD | Ảnh | Dùng cho |
+|---|---|---|
+| `C5Automative` | API 30 google_apis x86_64, có `libndk_translation` (chạy arm64) | ChatGPT; kiểm tra cài Waze, Vietmap |
+| `Automative12` | API 31 android-automotive x86_64, không dịch ARM | Google Maps (có lib x86_64) |
+
+```
+emulator -avd C5Automative -no-snapshot-save -no-boot-anim   # chờ getprop sys.boot_completed = 1
+adb install -r <out.apk>                                      # xapk: giải nén rồi adb install-multiple
+adb logcat -b crash                                           # xem crash sau khi mở app
+```
+
+- Waze và Vietmap cài được trên `C5Automative` nhưng crash SIGILL trong `libndk_translation` 0.2.2 (lệnh SIMD
+  ARM mà emulator không dịch được). Đây là giới hạn emulator, không phải lỗi bản vá: phần chạy của hai app này
+  chỉ xác nhận được trên xe.
+- Maps không cài được trên ảnh google_apis (trùng sharedUserId với Google Maps hệ thống). Trên `Automative12` cần
+  cài microG (`app.revanced.android.gms`) trước; app chạy dưới user 10 (`am start --user 10 -n <gói>/<activity>`).
+- Emulator có motor rung, nên bản vá rung của ChatGPT chỉ kiểm được là app mở không crash.
+
 ## Thêm extension / bản vá
 
 - Extension: thư mục `extensions/<tên>/` (build.gradle.kts khai `extension { name = "extensions/<tên>.mpe" }`),
