@@ -133,6 +133,18 @@ def check_resource_ids(before, after):
     return sorted('%s %s' % (rid, name) for rid, name in before.items()
                   if rid not in after or _type(after[rid]) != _type(name))
 
+def check_cli_log(log):
+    """Problems in a Morphe CLI log. The CLI exits 0 when it drops a patch that does not fit the
+    app version ("Skipping ... incompatible"), which would give back the app unpatched."""
+    problems = ['skipped: ' + line.strip() for line in log.splitlines() if 'Skipping' in line]
+    applied = re.findall(r'Applied: (.+)', log)
+    if not applied:
+        problems.append('no patch was applied')
+    announced = re.search(r'Applying (\d+) patch', log)
+    if announced and int(announced.group(1)) != len(applied):
+        problems.append('announced %s patches, applied %d' % (announced.group(1), len(applied)))
+    return problems
+
 # ---------------------------------------------------------------- running the tools
 
 
@@ -245,8 +257,12 @@ def main(argv=None):
                 '--out=' + patched_base, src(base)]
         log = _run(cmd, 'Morphe CLI')
         for line in log.splitlines():
-            if 'Applied' in line or 'Rewrote' in line or 'WARN' in line or 'SEVERE' in line:
+            if any(word in line for word in ('Applied', 'Rewrote', 'Skipping', 'WARN', 'SEVERE')):
                 print(line)
+        problems = check_cli_log(log)
+        if problems:
+            print('The Morphe CLI did not apply every patch: %s' % problems, file=sys.stderr)
+            return 5
         after = parse_resource_dump(_run([aapt2, 'dump', 'resources', patched_base], 'aapt2 dump (after)'))
         moved = check_resource_ids(before, after)
         if moved:

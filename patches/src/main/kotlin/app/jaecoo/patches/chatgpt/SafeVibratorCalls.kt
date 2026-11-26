@@ -1,6 +1,14 @@
 package app.jaecoo.patches.chatgpt
 
 import app.morphe.patcher.patch.PatchException
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.BuilderInstruction
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c
+import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction3rc
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
 
@@ -54,4 +62,35 @@ fun safeVibratorTarget(ref: MethodReference): MethodReference? {
         listOf(VIBRATOR_CLASS) + ref.parameterTypes.map { it.toString() },
         ref.returnType,
     )
+}
+
+/**
+ * The invoke-static that replaces [instruction] when it is an invoke-virtual(/range) on
+ * android.os.Vibrator, else null. Same registers: the Vibrator receiver becomes the first
+ * argument, so wide arguments and the following move-result stay valid. Same size (3 code
+ * units), so replacing it in place moves no index or branch target.
+ */
+fun rewriteVibratorCall(instruction: Instruction): BuilderInstruction? {
+    if (instruction.opcode != Opcode.INVOKE_VIRTUAL && instruction.opcode != Opcode.INVOKE_VIRTUAL_RANGE) return null
+    val ref = (instruction as ReferenceInstruction).reference as? MethodReference ?: return null
+    val target = safeVibratorTarget(ref) ?: return null
+    return when (instruction) {
+        is Instruction35c -> BuilderInstruction35c(
+            Opcode.INVOKE_STATIC,
+            instruction.registerCount,
+            instruction.registerC,
+            instruction.registerD,
+            instruction.registerE,
+            instruction.registerF,
+            instruction.registerG,
+            target,
+        )
+        is Instruction3rc -> BuilderInstruction3rc(
+            Opcode.INVOKE_STATIC_RANGE,
+            instruction.startRegister,
+            instruction.registerCount,
+            target,
+        )
+        else -> throw PatchException("Unexpected invoke format ${instruction.opcode} for $ref")
+    }
 }

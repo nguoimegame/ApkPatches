@@ -66,3 +66,40 @@ class ExtensionClassTest {
         assertEquals(false, isExtensionClass("Lcom/openai/chatgpt/MainActivity;"))
     }
 }
+
+class RewriteTest {
+    private val vibrateLong = ImmutableMethodReference("Landroid/os/Vibrator;", "vibrate", listOf("J"), "V")
+
+    @Test
+    fun invokeVirtualKeepsItsRegisters() {
+        // invoke-virtual {v1, v2, v3}, Vibrator->vibrate(J)V  (v1 = vibrator, v2:v3 = long)
+        val call = com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+            com.android.tools.smali.dexlib2.Opcode.INVOKE_VIRTUAL, 3, 1, 2, 3, 0, 0, vibrateLong,
+        )
+        val out = rewriteVibratorCall(call) as com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c
+        assertEquals(com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC, out.opcode)
+        assertEquals(listOf(3, 1, 2, 3), listOf(out.registerCount, out.registerC, out.registerD, out.registerE))
+        assertEquals("Lapp/jaecoo/extension/chatgpt/SafeVibrator;", (out.reference as com.android.tools.smali.dexlib2.iface.reference.MethodReference).definingClass)
+    }
+
+    @Test
+    fun invokeVirtualRangeKeepsStartAndCount() {
+        val call = com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction3rc(
+            com.android.tools.smali.dexlib2.Opcode.INVOKE_VIRTUAL_RANGE, 17, 3, vibrateLong,
+        )
+        val out = rewriteVibratorCall(call) as com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction3rc
+        assertEquals(com.android.tools.smali.dexlib2.Opcode.INVOKE_STATIC_RANGE, out.opcode)
+        assertEquals(17, out.startRegister)
+        assertEquals(3, out.registerCount)
+        assertEquals("vibrate", (out.reference as com.android.tools.smali.dexlib2.iface.reference.MethodReference).name)
+    }
+
+    @Test
+    fun otherCallsAreLeftAlone() {
+        val other = ImmutableMethodReference("Landroid/os/VibratorManager;", "getDefaultVibrator", emptyList(), "Landroid/os/Vibrator;")
+        val call = com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c(
+            com.android.tools.smali.dexlib2.Opcode.INVOKE_VIRTUAL, 1, 4, 0, 0, 0, 0, other,
+        )
+        assertNull(rewriteVibratorCall(call))
+    }
+}

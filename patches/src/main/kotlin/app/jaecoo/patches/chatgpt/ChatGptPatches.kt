@@ -7,28 +7,14 @@ import app.morphe.patcher.patch.classDefForEach
 import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
-import com.android.tools.smali.dexlib2.Opcode
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c
-import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction3rc
 import com.android.tools.smali.dexlib2.iface.ClassDef
-import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
-import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c
-import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction3rc
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import java.util.logging.Logger
 
 private val logger = Logger.getLogger("ApkPatches.ChatGPT")
 
-/** A Vibrator call to rewrite, or null. Throws (via safeVibratorTarget) for an unwrapped one. */
-private fun vibratorTarget(instruction: com.android.tools.smali.dexlib2.iface.instruction.Instruction): MethodReference? {
-    if (instruction.opcode != Opcode.INVOKE_VIRTUAL && instruction.opcode != Opcode.INVOKE_VIRTUAL_RANGE) return null
-    val ref = (instruction as ReferenceInstruction).reference as? MethodReference ?: return null
-    return safeVibratorTarget(ref)
-}
-
 private fun ClassDef.callsVibrator(): Boolean =
     !isExtensionClass(type) && methods.any { m ->
-        m.implementation?.instructions?.any { vibratorTarget(it) != null } == true
+        m.implementation?.instructions?.any { rewriteVibratorCall(it) != null } == true
     }
 
 /**
@@ -55,28 +41,7 @@ val chatGptNoVibratorPatch = patch(
             for (method in mutableClassDefBy(classDef).methods) {
                 val instructions = method.implementation?.instructions ?: continue
                 for (index in instructions.indices) {
-                    val instruction = instructions[index]
-                    val target = vibratorTarget(instruction) ?: continue
-                    val replacement = if (instruction is Instruction35c) {
-                        BuilderInstruction35c(
-                            Opcode.INVOKE_STATIC,
-                            instruction.registerCount,
-                            instruction.registerC,
-                            instruction.registerD,
-                            instruction.registerE,
-                            instruction.registerF,
-                            instruction.registerG,
-                            target,
-                        )
-                    } else {
-                        instruction as Instruction3rc
-                        BuilderInstruction3rc(
-                            Opcode.INVOKE_STATIC_RANGE,
-                            instruction.startRegister,
-                            instruction.registerCount,
-                            target,
-                        )
-                    }
+                    val replacement = rewriteVibratorCall(instructions[index]) ?: continue
                     method.replaceInstruction(index, replacement)
                     rewritten++
                 }

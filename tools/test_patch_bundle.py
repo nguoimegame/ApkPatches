@@ -80,5 +80,31 @@ class ResourceIds(unittest.TestCase):
         self.assertEqual(pb.parse_resource_dump(dump), {'0x7f0a0001': 'id/a', '0x7f120002': 'string/b'})
 
 
+class CliLog(unittest.TestCase):
+    # The CLI exits 0 when it drops patches that do not fit the app version; the script must not.
+    GOOD = ('INFO: Filtering patches for com.openai.chatgpt v1.2026.307...\n'
+            'INFO: Applying 2 patches...\n'
+            'INFO: Applied: ChatGPT min SDK 30\n'
+            'INFO: Applied: ChatGPT no vibrator\n')
+
+    def test_all_applied(self):
+        self.assertEqual(pb.check_cli_log(self.GOOD), [])
+
+    def test_skipped_patch(self):
+        log = ('INFO: Skipping "ChatGPT no vibrator": incompatible with com.openai.chatgpt 1.2026.400\n'
+               'INFO: Applying 1 patches...\n'
+               'INFO: Applied: ChatGPT min SDK 30\n')
+        problems = pb.check_cli_log(log)
+        self.assertTrue(any('ChatGPT no vibrator' in p for p in problems), problems)
+
+    def test_nothing_applied(self):
+        self.assertNotEqual(pb.check_cli_log('INFO: Applying 0 patches...\n'), [])
+        self.assertNotEqual(pb.check_cli_log(''), [])
+
+    def test_fewer_applied_than_announced(self):
+        log = 'INFO: Applying 2 patches...\nINFO: Applied: ChatGPT min SDK 30\n'
+        self.assertNotEqual(pb.check_cli_log(log), [])
+
+
 if __name__ == '__main__':
     unittest.main()
