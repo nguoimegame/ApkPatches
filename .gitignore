@@ -145,3 +145,6 @@ password.txt
 *.mpp
 morphe-data/
 work/
+
+# Python
+__pycache__/
