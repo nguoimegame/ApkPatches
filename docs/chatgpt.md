@@ -1,6 +1,6 @@
 # ChatGPT (1.2026.307)
 
-Thiết kế ngắn, 2026-11-26. Trạng thái: chờ chủ xe duyệt.
+Thiết kế ngắn, 2026-11-26, chủ xe đã duyệt. Đã làm xong cùng ngày, xem mục "Trạng thái" cuối file.
 
 ## Vì sao
 
@@ -62,9 +62,11 @@ qua dòng lệnh), file xapk ra. Các bước:
 5. Kiểm tra cuối: mọi APK trong xapk cùng chứng chỉ, cùng `package` và `versionCode`; in SHA-256 chứng chỉ.
 
 Giới hạn: bản vá chỉ sửa được APK chính, không sửa resource nằm trong split. Các bản vá hiện có
-không cần. Vá APK chính đứng riêng phải giữ nguyên số id resource (split tham chiếu theo id);
-người làm kiểm điều này (ví dụ: `aapt2 dump resources` của base trước và sau vá cho cùng id với
-các tên có trong split).
+không cần. Vá APK chính đứng riêng phải giữ nguyên số id resource (split tham chiếu theo id).
+Script so `aapt2 dump resources` trước và sau vá **theo id**: mỗi id cũ phải còn và cùng loại.
+Không so theo tên: Morphe đổi tên những resource aapt2 không nhận lại được (`string/1`, tên chỉ
+khác hoa thường như `checkBox`/`checkbox`) thành `<loại>_0x<id>`. Ở ChatGPT 1.2026.307 có 7032
+tên bị đổi như vậy, cả 16942 id giữ nguyên.
 
 ## Để cho người làm
 
@@ -77,3 +79,33 @@ các tên có trong split).
 - Nếu Morphe đổi số id resource khi vá APK chính đứng riêng, split sẽ trỏ sai resource. Script phải
   phát hiện được (phép kiểm id ở mục "Giữ split"), không để ra xapk hỏng.
 - Phải thử lại trên xe: mở app, chat, thử chế độ giọng nói (chỗ app rung nhiều nhất).
+
+## Cách vá
+
+Build `.mpp` như `docs/how-to-patch.md`, rồi:
+
+```
+export APKPATCHES_KS_PASS=<mật khẩu ks.jks>
+python -I tools/patch_bundle.py D:/Jaecoo/ChatGPT_1.2026.307_APKPure.xapk \
+    --patches patches/build/libs/patches-1.0.0.mpp \
+    --keystore D:/Jaecoo/chatgpt_work/ks.jks --alias chatgpt \
+    --out D:/Jaecoo/apkpatches-out/chatgpt.xapk
+```
+
+Bản vá: `ChatGPT no vibrator` (`patches/.../chatgpt/ChatGptPatches.kt`, hàm bọc ở
+`extensions/chatgpt/.../SafeVibrator.java`) và `ChatGPT min SDK 30`. Bản vá bỏ qua mọi lớp dưới
+`Lapp/jaecoo/extension/`: D8 chuyển các lời gọi API 26+ của `SafeVibrator` sang lớp phụ
+`SafeVibrator$$ExternalSyntheticApiModelOutlineN`, đổi cả chúng thì `SafeVibrator` tự gọi mình mãi.
+
+## Trạng thái (2026-11-26)
+
+- Ra `D:/Jaecoo/apkpatches-out/chatgpt.xapk`: 4 APK (base + `config.arm64_v8a`, `config.en`,
+  `config.mdpi`), giữ `icon.png`, `manifest.json` ghi `min_sdk_version` 30.
+- Kiểm tĩnh: chứng chỉ mọi APK SHA-256 `ad891c27…fe20`, trùng bản vá tay đang chạy trên xe (cài đè
+  được); mọi APK `minSdkVersion` 30; bọc 14 lời gọi trong 3 lớp (`st81` 11, `rmj0` 2, `y401` 1),
+  ngoài `SafeVibrator` không còn lời gọi nào tới `Landroid/os/Vibrator;`.
+- Emulator Pixel_8 (API 36, không có dịch vụ vibrator, có dịch ARM): `install-multiple` được, mở
+  tới `MainActivity`, không crash (màn báo lỗi mạng vì emulator không có internet). Trên Pixel_8
+  `getSystemService(Vibrator)` không trả null, nên emulator không tái hiện được lỗi gốc; nhánh null
+  chỉ có test JVM. `otoAutomative` (API 30) không có dịch ARM nên không cài được split arm64.
+- **Chưa thử trên xe.**

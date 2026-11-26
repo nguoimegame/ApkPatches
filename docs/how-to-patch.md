@@ -22,6 +22,14 @@ java -jar morphe-desktop-2.3.0-all.jar patch --patches=patches/build/libs/patche
 CLI tự đọc keystore BKS của Morphe (alias và mật khẩu mặc định `Morphe`); JDK `keytool` không đọc được.
 Cùng một keystore thì bản mới cập nhật đè được lên bản cũ trên xe.
 
+### Xapk giữ split
+
+Đưa thẳng xapk/apks/apkm cho CLI thì nó ghép thành một APK. Muốn ra xapk chuẩn (APK chính + split,
+như bản đang cài trên xe) thì dùng `tools/patch_bundle.py`: chỉ vá APK chính, các split giữ nguyên,
+hạ minSdk cho bằng APK chính nếu khác, ký lại cùng khóa. Mật khẩu keystore qua biến môi trường
+`APKPATCHES_KS_PASS`. Ví dụ và giới hạn: [chatgpt.md](chatgpt.md). Test của script:
+`python -I -m unittest discover -s tools -p "test_*.py"`.
+
 ## Thêm extension / bản vá
 
 - Extension: thư mục `extensions/<tên>/` (build.gradle.kts khai `extension { name = "extensions/<tên>.mpe" }`),

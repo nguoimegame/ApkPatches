@@ -56,11 +56,20 @@ class XapkManifest(unittest.TestCase):
 
 
 class ResourceIds(unittest.TestCase):
+    # Maps are id -> 'type/name'. Splits find base resources by id, so only ids count.
     def test_resource_ids(self):
-        before = {'id/a': '0x7f0a0001', 'string/b': '0x7f120002'}
+        before = {'0x7f0a0001': 'id/a', '0x7f120002': 'string/b'}
         self.assertEqual(pb.check_resource_ids(before, dict(before)), [])
-        self.assertEqual(pb.check_resource_ids(before, {'id/a': '0x7f0a0001', 'string/b': '0x7f120003'}), ['string/b'])
-        self.assertEqual(pb.check_resource_ids(before, {'string/b': '0x7f120002'}), ['id/a'])
+        self.assertEqual(pb.check_resource_ids(before, {'0x7f0a0001': 'id/a'}), ['0x7f120002 string/b'])
+        self.assertEqual(pb.check_resource_ids(before, {'0x7f0a0001': 'id/a', '0x7f120002': 'dimen/b'}),
+                         ['0x7f120002 string/b'])
+
+    def test_renamed_resource_is_fine(self):
+        # The decoder renames names aapt2 cannot take back ('string/1', case clashes) to
+        # type_0x<id>; the id stays, so the splits still match.
+        before = {'0x7f130000': 'string/1', '0x7f0a00ea': 'id/checkBox'}
+        after = {'0x7f130000': 'string/string_0x7f130000', '0x7f0a00ea': 'id/id_0x7f0a00ea'}
+        self.assertEqual(pb.check_resource_ids(before, after), [])
 
     def test_parse_dump(self):
         dump = ('Package name=com.x id=7f\n'
@@ -68,7 +77,7 @@ class ResourceIds(unittest.TestCase):
                 '    resource 0x7f0a0001 id/a PUBLIC\n'
                 '      () (file) res/a.xml type=XML\n'
                 '    resource 0x7f120002 string/b\n')
-        self.assertEqual(pb.parse_resource_dump(dump), {'id/a': '0x7f0a0001', 'string/b': '0x7f120002'})
+        self.assertEqual(pb.parse_resource_dump(dump), {'0x7f0a0001': 'id/a', '0x7f120002': 'string/b'})
 
 
 if __name__ == '__main__':

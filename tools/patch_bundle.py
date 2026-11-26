@@ -113,16 +113,25 @@ def update_xapk_manifest(text, min_sdk):
 
 
 def parse_resource_dump(text):
-    """{'type/name': '0x7f......'} from `aapt2 dump resources`."""
+    """{'0x7f......': 'type/name'} from `aapt2 dump resources`."""
     found = {}
     for m in re.finditer(r'^\s+resource (0x[0-9a-f]{8}) (\S+)', text, re.MULTILINE):
-        found[m.group(2)] = m.group(1)
+        found[m.group(1)] = m.group(2)
     return found
 
 
+def _type(name):
+    return name.split('/', 1)[0]
+
+
 def check_resource_ids(before, after):
-    """Names whose id changed or that are gone after patching."""
-    return sorted(name for name, rid in before.items() if after.get(name) != rid)
+    """Ids of the original base that are gone or hold another type after patching.
+
+    Splits find the base's resources by id, so a renamed resource is fine: the decoder renames
+    names aapt2 cannot take back (`string/1`, names that differ only in case) to type_0x<id>.
+    """
+    return sorted('%s %s' % (rid, name) for rid, name in before.items()
+                  if rid not in after or _type(after[rid]) != _type(name))
 
 # ---------------------------------------------------------------- running the tools
 
