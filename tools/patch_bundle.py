@@ -26,7 +26,8 @@ import zipfile
 
 PASS_ENV = 'APKPATCHES_KS_PASS'
 DEFAULT_CLI = 'D:/Jaecoo/tools/morphe-desktop/morphe-desktop-2.3.0-all.jar'
-SIGNATURE_FILE = re.compile(r'^META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)$', re.IGNORECASE)
+SIGNATURE_FILE = re.compile(r'^META-INF/(([^/]+\.(SF|RSA|DSA|EC))|SIG-[^/]+|MANIFEST\.MF)$', re.IGNORECASE)
+MIN_SDK_ATTR_RES_ID = 0x0101020C  # android.R.attr.minSdkVersion
 
 # ---------------------------------------------------------------- pure helpers (tested)
 
@@ -41,7 +42,7 @@ def find_base(names, package):
 
 def _strings(data):
     """Strings of the string pool of a binary XML file."""
-    pool = 8
+    pool = struct.unpack_from('<HHI', data, 0)[1]
     _, header_size, _, count, _, flags, strings_start, _ = struct.unpack_from('<HHIIIIII', data, pool)
     utf8 = flags & 0x100
     offsets = struct.unpack_from('<%dI' % count, data, pool + header_size)
@@ -70,22 +71,32 @@ def _strings(data):
 
 def _min_sdk_offset(data):
     """Offset of the integer value of uses-sdk@minSdkVersion, or None."""
+    if len(data) < 16:
+        return None
+    xml_header_size = struct.unpack_from('<HHI', data, 0)[1]
     strings = _strings(data)
-    o = 8 + struct.unpack_from('<I', data, 12)[0]      # first chunk after the string pool
+    res_ids = ()
+    o = xml_header_size + struct.unpack_from('<I', data, xml_header_size + 4)[0]
     while o + 8 <= len(data):
-        kind, _, size = struct.unpack_from('<HHI', data, o)
-        if size == 0:
+        kind, hdr_size, size = struct.unpack_from('<HHI', data, o)
+        if size < 8 or o + size > len(data):
             break
-        if kind == 0x0102:                              # start element
-            name = struct.unpack_from('<i', data, o + 20)[0]
+        if kind == 0x0180 and size >= hdr_size:         # RES_XML_RESOURCE_MAP_TYPE
+            res_count = (size - hdr_size) // 4
+            res_ids = struct.unpack_from('<%dI' % res_count, data, o + hdr_size)
+        elif kind == 0x0102:                            # RES_XML_START_ELEMENT_TYPE
+            name = struct.unpack_from('<i', data, o + hdr_size + 4)[0]
             if 0 <= name < len(strings) and strings[name] == 'uses-sdk':
-                attr_start, attr_size, attr_count = struct.unpack_from('<HHH', data, o + 24)
+                attr_start, attr_size, attr_count = struct.unpack_from('<HHH', data, o + hdr_size + 8)
                 for k in range(attr_count):
-                    a = o + 16 + attr_start + attr_size * k
+                    a = o + hdr_size + attr_start + attr_size * k
+                    if a + 20 > o + size:
+                        break
                     attr_name = struct.unpack_from('<i', data, a + 4)[0]
                     data_type = data[a + 15]
-                    if 0 <= attr_name < len(strings) and strings[attr_name] == 'minSdkVersion' \
-                            and data_type in (0x10, 0x11):  # int dec / hex
+                    by_res = 0 <= attr_name < len(res_ids) and res_ids[attr_name] == MIN_SDK_ATTR_RES_ID
+                    by_name = 0 <= attr_name < len(strings) and strings[attr_name] == 'minSdkVersion'
+                    if (by_res or by_name) and data_type in (0x10, 0x11):  # int dec / hex
                         return a + 16
                 return None
         o += size
@@ -135,8 +146,14 @@ def check_resource_ids(before, after):
 
 def check_cli_log(log):
     """Problems in a Morphe CLI log. The CLI exits 0 when it drops a patch that does not fit the
-    app version ("Skipping ... incompatible"), which would give back the app unpatched."""
-    problems = ['skipped: ' + line.strip() for line in log.splitlines() if 'Skipping' in line]
+    app version ("Skipping ... incompatible") or when an individual patch throws PatchException."""
+    problems = []
+    for line in log.splitlines():
+        stripped = line.strip()
+        if 'Skipping' in stripped:
+            problems.append('skipped: ' + stripped)
+        elif re.search(r'\b(SEVERE|ERROR)\b|failed:', stripped):
+            problems.append('error: ' + stripped)
     applied = re.findall(r'Applied: (.+)', log)
     if not applied:
         problems.append('no patch was applied')
@@ -145,13 +162,35 @@ def check_cli_log(log):
         problems.append('announced %s patches, applied %d' % (announced.group(1), len(applied)))
     return problems
 
+
+def build_tools_sort_key(name):
+    """Semantic sort key so 36.0.0 ranks above 9.0.0 and above 36.0.0-rc1."""
+    m = re.match(r'^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$', name)
+    if not m:
+        return (0, 0, 0, 0, name)
+    major, minor, patch, pre = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+    return (major, minor, patch, 1 if pre is None else 0, pre or '')
+
+
+def cert_matches(actual_sha256, expected_prefix):
+    """True when actual_sha256 starts with expected_prefix (case-insensitive, ':'/spaces ignored)."""
+    norm = re.sub(r'[:\s]+', '', expected_prefix or '').lower()
+    if not norm or not re.fullmatch(r'[0-9a-f]+', norm):
+        raise ValueError('expected certificate digest must be non-empty hex: %r' % (expected_prefix,))
+    if not actual_sha256:
+        return False
+    return actual_sha256.lower().startswith(norm)
+
 # ---------------------------------------------------------------- running the tools
 
 
 def _build_tools():
     sdk = os.environ.get('ANDROID_HOME') or os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk')
     root = os.path.join(sdk, 'build-tools')
-    versions = sorted(os.listdir(root)) if os.path.isdir(root) else []
+    versions = sorted(
+        (d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))),
+        key=build_tools_sort_key,
+    ) if os.path.isdir(root) else []
     if not versions:
         sys.exit('Android build-tools not found under %s (set ANDROID_HOME)' % root)
     return os.path.join(root, versions[-1])
@@ -216,9 +255,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('xapk')
     ap.add_argument('--patches', action='append', required=True, help='.mpp file (repeatable)')
+    ap.add_argument('--enable', action='append', default=[], help='patch name to enable explicitly (repeatable)')
+    ap.add_argument('--exclusive', action='store_true', help='disable patches not named via --enable')
     ap.add_argument('--keystore', required=True)
     ap.add_argument('--alias', required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--expect-cert', help='expected certificate SHA-256 hex prefix (guards in-place updates)')
     ap.add_argument('--cli', default=DEFAULT_CLI, help='morphe-desktop jar')
     ap.add_argument('--work', help='work folder (default: a new temp folder, removed at the end)')
     args = ap.parse_args(argv)
@@ -227,6 +269,13 @@ def main(argv=None):
     if not password:
         print('Set %s to the keystore password.' % PASS_ENV, file=sys.stderr)
         return 2
+
+    for label, required_file in [('bundle', args.xapk), ('keystore', args.keystore), ('Morphe CLI', args.cli)] + [
+        ('patches', p) for p in args.patches
+    ]:
+        if not os.path.isfile(required_file):
+            print('Missing %s file: %s' % (label, required_file), file=sys.stderr)
+            return 2
 
     tools, java = _build_tools(), _java()
     aapt2 = _exe(tools, 'aapt2')
@@ -251,6 +300,9 @@ def main(argv=None):
         patched_base = os.path.join(work, 'base-patched.apk')
         cmd = [java, '-jar', args.cli, 'patch']
         cmd += ['--patches=' + p for p in args.patches]
+        cmd += ['--enable=' + name for name in args.enable]
+        if args.exclusive:
+            cmd.append('--exclusive')
         cmd += ['--keystore=' + args.keystore, '--keystore-entry-alias=' + args.alias,
                 '--keystore-password=' + password, '--keystore-entry-password=' + password,
                 '--temporary-files-path=' + os.path.join(work, 'cli-tmp'),
@@ -309,8 +361,12 @@ def main(argv=None):
                 print('  %s: %s' % (n, v), file=sys.stderr)
             print('APKs in the bundle differ in certificate, package or versionCode.', file=sys.stderr)
             return 4
-        os.replace(out_tmp, args.out)
         digest, (pkg, code) = next(iter(seen.values()))
+        if args.expect_cert and not cert_matches(digest, args.expect_cert):
+            os.remove(out_tmp)
+            print('Certificate mismatch: got %s, expected prefix %s' % (digest, args.expect_cert), file=sys.stderr)
+            return 6
+        os.replace(out_tmp, args.out)
         print('wrote %s: %s %s, %d APKs, minSdk %s, certificate SHA-256 %s'
               % (args.out, pkg, code, len(patched), min_sdk, digest))
         return 0

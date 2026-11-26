@@ -71,8 +71,7 @@ tên bị đổi như vậy, cả 16942 id giữ nguyên.
 ## Để cho người làm
 
 - Cách đặt minSdk trong Morphe (manifest hay cấu hình build) và cách CLI đọc keystore PKCS12.
-- Test JVM cho `SafeVibrator` không chạy được vì cần `android.os.Vibrator`; kiểm bằng dex của APK
-  vá: không còn `invoke-virtual` nào tới `Landroid/os/Vibrator;` ngoài trong `SafeVibrator`.
+- Nhánh `Vibrator == null` của `SafeVibrator` được kiểm bằng test JVM (`./gradlew :extensions:chatgpt:test`); nhánh `Vibrator != null` và việc đổi bytecode được kiểm trên dex của APK vá: không còn `invoke-virtual` nào tới `Landroid/os/Vibrator;` ngoài trong `SafeVibrator` (cùng các lớp outline của D8).
 
 ## Rủi ro
 

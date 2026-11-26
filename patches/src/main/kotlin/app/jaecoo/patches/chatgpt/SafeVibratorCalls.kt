@@ -17,9 +17,9 @@ internal const val SAFE_VIBRATOR_CLASS = "Lapp/jaecoo/extension/chatgpt/SafeVibr
 
 /**
  * Methods of android.os.Vibrator that SafeVibrator (extensions/chatgpt) wraps, as name plus
- * parameter descriptors. Keep in step with SafeVibrator.java.
+ * parameter descriptors. Keep in step with SafeVibrator.java (enforced by ArchitectureAndContractTest).
  */
-private val WRAPPED = setOf(
+internal val WRAPPED = setOf(
     "vibrate(J)",
     "vibrate(JLandroid/media/AudioAttributes;)",
     "vibrate([JI)",

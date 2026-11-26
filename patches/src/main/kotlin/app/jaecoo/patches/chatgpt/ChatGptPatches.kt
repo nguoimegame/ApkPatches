@@ -8,6 +8,8 @@ import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.iface.ClassDef
+import org.w3c.dom.Document
+import org.w3c.dom.Element
 import java.util.logging.Logger
 
 private val logger = Logger.getLogger("ApkPatches.ChatGPT")
@@ -54,6 +56,17 @@ val chatGptNoVibratorPatch = patch(
     }
 }
 
+/** Lowers `uses-sdk@android:minSdkVersion` to at most [maxMinSdk], preserving already-lower values. */
+internal fun clampMinSdk(manifest: Document, maxMinSdk: Int) {
+    val usesSdk = manifest.documentElement.getElementsByTagName("uses-sdk").item(0)
+        as? Element
+        ?: throw PatchException("No uses-sdk in the decoded manifest")
+    val current = usesSdk.getAttribute("android:minSdkVersion").toIntOrNull()
+    if (current == null || current > maxMinSdk) {
+        usesSdk.setAttribute("android:minSdkVersion", maxMinSdk.toString())
+    }
+}
+
 /** ChatGPT asks for Android 12 (API 32); the J7 runs Android 11. */
 @Suppress("unused")
 val chatGptMinSdkPatch = patch(
@@ -65,10 +78,7 @@ val chatGptMinSdkPatch = patch(
 
     execute {
         document("AndroidManifest.xml").use { manifest ->
-            val usesSdk = manifest.documentElement.getElementsByTagName("uses-sdk").item(0)
-                as? org.w3c.dom.Element
-                ?: throw PatchException("No uses-sdk in the decoded manifest")
-            usesSdk.setAttribute("android:minSdkVersion", "30")
+            clampMinSdk(manifest, 30)
         }
     }
 }

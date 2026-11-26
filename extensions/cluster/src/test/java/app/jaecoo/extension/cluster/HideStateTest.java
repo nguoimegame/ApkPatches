@@ -150,4 +150,24 @@ public class HideStateTest {
         assertEquals(GONE, onCluster.visibility);
         assertEquals(VISIBLE, onCentre.visibility);
     }
+
+    @Test
+    public void flatIterableOverloadHidesAndRestoresCleanly() {
+        FakeNode a = new FakeNode(VISIBLE);
+        FakeNode b = new FakeNode(INVISIBLE);
+        List<FakeNode> flat = new ArrayList<>();
+        flat.add(a);
+        flat.add(b);
+        HideState<FakeNode> state = newState();
+        state.apply(true, flat);
+        assertEquals(GONE, a.visibility);
+        assertEquals(GONE, b.visibility);
+        state.restoreAll();
+        assertEquals(VISIBLE, a.visibility);
+        assertEquals(INVISIBLE, b.visibility);
+        // Second restoreAll is a no-op with zero extra setVisibility calls.
+        int callsA = a.setCalls;
+        state.restoreAll();
+        assertEquals(callsA, a.setCalls);
+    }
 }

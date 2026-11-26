@@ -4,9 +4,9 @@ import java.util.Locale;
 
 /**
  * Turns the {@code iconId} Vietmap sends with {@code updateManeuver} into a name of JaecooApp's
- * Maneuver enum (docs/navinfo-contract.md). Pure Java, no Android, so
- * {@code patch_vietmap.py --self-test} can check it on the JVM; built into the patch dex next to
- * VietmapTap. Vietmap names its pictures like Mapbox ({@code turn_left}, {@code off_ramp_slight_right},
+ * Maneuver enum (docs/navinfo-contract.md). Pure Java, no Android, so {@code ./gradlew :extensions:vietmap:test}
+ * checks it on the JVM; packaged into {@code extensions/vietmap.mpe} next to VietmapTap. Vietmap
+ * names its pictures like Mapbox ({@code turn_left}, {@code off_ramp_slight_right},
  * {@code uturn}...); the first row of the table that matches wins, so order matters.
  */
 final class VietmapManeuvers {
@@ -20,8 +20,15 @@ final class VietmapManeuvers {
     static String of(String iconId) {
         String name = normalize(iconId);
         if (name.isEmpty()) return "UNKNOWN";
-        if (name.contains("uturn")) return "U_TURN";
+        if (name.contains("uturn")) {
+            return name.contains("right") ? "U_TURN_RIGHT" : "U_TURN";
+        }
         if (name.contains("arrive") || name.contains("flag")) return "ARRIVE";
+        if (name.contains("ferry")) return "FERRY";
+        if (name.contains("exit_roundabout") || name.contains("exit_rotary")
+                || name.contains("roundabout_exit") || name.contains("rotary_exit")) {
+            return "ROUNDABOUT_EXIT";
+        }
         if (name.contains("roundabout") || name.contains("rotary")) return "ROUNDABOUT_ENTER";
         if (name.contains("sharp_left")) return "SHARP_LEFT";
         if (name.contains("sharp_right")) return "SHARP_RIGHT";
@@ -30,7 +37,9 @@ final class VietmapManeuvers {
         if (isRamp(name)) {
             if (name.contains("left")) return "KEEP_LEFT";
             if (name.contains("right")) return "KEEP_RIGHT";
+            if (name.contains("merge")) return "MERGE";
         }
+        if (name.equals("merge")) return "MERGE";
         if (name.contains("left")) return "LEFT";
         if (name.contains("right")) return "RIGHT";
         if (name.contains("straight") || name.contains("continue") || name.contains("depart") || name.contains("new_name")) return "STRAIGHT";

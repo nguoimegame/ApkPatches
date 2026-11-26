@@ -7,12 +7,18 @@ và token `gh` có quyền `read:packages` (`gh auth refresh -h github.com -s re
 export JAVA_HOME="C:/Program Files/Android/Android Studio/jbr"
 export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
 export GITHUB_ACTOR=nguoimegame GITHUB_TOKEN=$(gh auth token)
-./gradlew :extensions:cluster:test      # test JVM của extension
+./gradlew check                         # chạy toàn bộ unit test, Android Lint và checkAndroidApi (API 26)
 ./gradlew buildAndroid                  # ra patches/build/libs/patches-<ver>.mpp
 ```
 
-Vá bằng CLI (`D:/Jaecoo/tools/morphe-desktop/morphe-desktop-2.3.0-all.jar`, tải từ
-github.com/MorpheApp/morphe-desktop/releases):
+Vá bằng `tools/patch_apk.py` (gói CLI `D:/Jaecoo/tools/morphe-desktop/morphe-desktop-2.3.0-all.jar`, tự kiểm tra không có bản vá bị bỏ qua và tùy chọn khóa chứng chỉ `--expect-cert` để tránh nhầm khóa ký):
+
+```
+python -I tools/patch_apk.py <app.apk> --patches patches/build/libs/patches-1.0.0.mpp \
+    --keystore <keystore> --expect-cert <sha256-prefix> --out <out.apk>
+```
+
+Hoặc gọi thẳng CLI:
 
 ```
 java -jar morphe-desktop-2.3.0-all.jar patch --patches=patches/build/libs/patches-1.0.0.mpp \
@@ -25,9 +31,9 @@ Cùng một keystore thì bản mới cập nhật đè được lên bản cũ 
 ### Xapk giữ split
 
 Đưa thẳng xapk/apks/apkm cho CLI thì nó ghép thành một APK. Muốn ra xapk chuẩn (APK chính + split,
-như bản đang cài trên xe) thì dùng `tools/patch_bundle.py`: chỉ vá APK chính, các split giữ nguyên,
+như bản đang cài trên xe) thì dùng `tools/patch_bundle.py`: chỉ vá APK chính (có hỗ trợ chuyển tiếp `--enable` / `--exclusive`), các split giữ nguyên,
 hạ minSdk cho bằng APK chính nếu khác, ký lại cùng khóa. Mật khẩu keystore qua biến môi trường
-`APKPATCHES_KS_PASS`. Ví dụ và giới hạn: [chatgpt.md](chatgpt.md). Test của script:
+`APKPATCHES_KS_PASS`. Ví dụ và giới hạn: [chatgpt.md](chatgpt.md). Test của các script Python:
 `python -I -m unittest discover -s tools -p "test_*.py"`.
 
 ## Test trên emulator

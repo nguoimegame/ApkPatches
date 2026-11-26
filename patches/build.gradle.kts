@@ -15,7 +15,7 @@ group = "app.jaecoo"
 patches {
     about {
         name = "Jaecoo ApkPatches"
-        description = "Patches for map apps on Jaecoo head units (compatible with Morphe)"
+        description = "Patches for apps on Jaecoo head units (compatible with Morphe)"
         source = "https://github.com/nguoimegame/ApkPatches"
         author = "nguoimegame"
         contact = "na"

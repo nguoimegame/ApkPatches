@@ -3,28 +3,34 @@ package app.jaecoo.patches.vietmap
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_VIETMAP
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.patch.resourcePatch
+import org.w3c.dom.Document
 
 private const val JAECOOAPP_PACKAGE = "com.example.jaecooapp"
 
+/** Ensures `<queries><package android:name="[packageName]"/></queries>` exists once in [manifest]. */
+internal fun ensureQueriesPackage(manifest: Document, packageName: String) {
+    val root = manifest.documentElement
+    val queries = root.getElementsByTagName("queries").item(0)
+        ?: root.appendChild(manifest.createElement("queries"))
+    val alreadyThere = (0 until queries.childNodes.length).any {
+        val node = queries.childNodes.item(it)
+        node.nodeName == "package" &&
+            node.attributes?.getNamedItem("android:name")?.nodeValue == packageName
+    }
+    if (!alreadyThere) {
+        queries.appendChild(
+            manifest.createElement("package").apply { setAttribute("android:name", packageName) },
+        )
+    }
+}
+
 /** Android 11+ hides JaecooApp's provider from Vietmap unless its manifest lists the package. */
-private val vietmapQueriesPatch = resourcePatch {
+private val vietmapQueriesPatch = patch {
     execute {
         document("AndroidManifest.xml").use { manifest ->
-            val root = manifest.documentElement
-            val queries = root.getElementsByTagName("queries").item(0)
-                ?: root.appendChild(manifest.createElement("queries"))
-            val alreadyThere = (0 until queries.childNodes.length).any {
-                val node = queries.childNodes.item(it)
-                node.nodeName == "package" &&
-                    node.attributes?.getNamedItem("android:name")?.nodeValue == JAECOOAPP_PACKAGE
-            }
-            if (!alreadyThere) {
-                queries.appendChild(
-                    manifest.createElement("package").apply { setAttribute("android:name", JAECOOAPP_PACKAGE) },
-                )
-            }
+            ensureQueriesPackage(manifest, JAECOOAPP_PACKAGE)
         }
     }
 }

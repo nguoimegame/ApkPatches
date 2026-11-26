@@ -44,6 +44,16 @@ final class HideState<T> {
         }
     }
 
+    void apply(boolean onSecondaryDisplay, Iterable<T> views) {
+        if (onSecondaryDisplay) {
+            for (T view : views) {
+                hide(view);
+            }
+        } else {
+            restoreAll();
+        }
+    }
+
     private void hide(T view) {
         int now = access.visibility(view);
         if (now != GONE) {
@@ -56,7 +66,7 @@ final class HideState<T> {
         }
     }
 
-    private void restoreAll() {
+    void restoreAll() {
         if (original.isEmpty()) {
             return;
         }

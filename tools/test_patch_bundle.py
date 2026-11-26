@@ -105,6 +105,40 @@ class CliLog(unittest.TestCase):
         log = 'INFO: Applying 2 patches...\nINFO: Applied: ChatGPT min SDK 30\n'
         self.assertNotEqual(pb.check_cli_log(log), [])
 
+    def test_severe_failure_reported(self):
+        log = ('INFO: Applying 1 patches...\n'
+               'SEVERE: "ChatGPT no vibrator" failed: PatchException: No SafeVibrator wrapper\n')
+        problems = pb.check_cli_log(log)
+        self.assertTrue(any('error:' in p and 'SafeVibrator' in p for p in problems), problems)
+
+
+class BuildToolsAndSignatures(unittest.TestCase):
+    def test_semantic_build_tools_order(self):
+        versions = ['36.0.0-rc1', '9.0.0', '35.0.1', '36.0.0', '34.0.0']
+        self.assertEqual(sorted(versions, key=pb.build_tools_sort_key)[-1], '36.0.0')
+
+    def test_signature_file_stripping_pattern(self):
+        for sig in ('META-INF/MANIFEST.MF', 'META-INF/CERT.SF', 'META-INF/CERT.RSA',
+                    'META-INF/KEY.EC', 'META-INF/SIG-CUSTOM'):
+            self.assertIsNotNone(pb.SIGNATURE_FILE.match(sig), sig)
+        for keep in ('META-INF/services/x.y.Z', 'META-INF/androidx.core_core.version', 'classes.dex'):
+            self.assertIsNone(pb.SIGNATURE_FILE.match(keep), keep)
+
+    def test_corrupt_or_truncated_manifest_returns_none_safely(self):
+        self.assertIsNone(pb.read_min_sdk(b''))
+        self.assertIsNone(pb.read_min_sdk(b'\x03\x00\x08\x00'))
+
+    def test_cert_matches_prefix_and_rejects_bad_hex(self):
+        digest = 'ad891c27aabbccddfe20'
+        self.assertTrue(pb.cert_matches(digest, 'AD89:1C27'))
+        self.assertTrue(pb.cert_matches(digest, digest))
+        self.assertFalse(pb.cert_matches(digest, '7a11cf3d'))
+        self.assertFalse(pb.cert_matches(None, 'ad891c27'))
+        with self.assertRaises(ValueError):
+            pb.cert_matches(digest, 'not-hex!')
+        with self.assertRaises(ValueError):
+            pb.cert_matches(digest, '')
+
 
 if __name__ == '__main__':
     unittest.main()

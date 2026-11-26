@@ -1,5 +1,6 @@
 package app.jaecoo.extension.chatgpt;
 
+import android.annotation.SuppressLint;
 import android.media.AudioAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -13,8 +14,12 @@ import android.os.Vibrator;
  * The Jaecoo head unit has no vibrator: getSystemService(Vibrator) returns null there and ChatGPT
  * crashed calling these on null. With a null Vibrator a wrapper does nothing or answers "not
  * supported"; otherwise it calls the real method and lets its result or error through.
- * Methods newer than API 30 only run when the app itself calls them. See docs/chatgpt.md.
+ *
+ * Lint suppressions: the host APK (ChatGPT, minSdk >= 30) owns {@code VIBRATE} permission,
+ * API-level guards for API 31+ methods, and the constant arrays passed through from its own code.
+ * See docs/chatgpt.md.
  */
+@SuppressLint({"MissingPermission", "NewApi", "WrongConstant"})
 public final class SafeVibrator {
 
     /** Vibrator.VIBRATION_EFFECT_SUPPORT_NO (API 30), written out so it does not depend on the stub. */

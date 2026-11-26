@@ -4,8 +4,13 @@ extension {
 
 android {
     namespace = "com.example.jaecooapp.vietmaptap"
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

@@ -10,30 +10,25 @@ import app.morphe.patcher.patch.loadPatchesFromJar
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import java.io.File
-import java.net.URLClassLoader
-import java.util.jar.Manifest
+import java.util.jar.JarFile
 
 fun main() {
-    val patchFiles = setOf(
-        File("build/libs/").listFiles { file ->
-            val fileName = file.name
-            !fileName.contains("javadoc") &&
-                    !fileName.contains("sources") &&
-                    fileName.endsWith(".mpp")
-        }!!.first()
-    )
-    val loadedPatches = loadPatchesFromJar(patchFiles)
-    val patchClassLoader = URLClassLoader(patchFiles.map { it.toURI().toURL() }.toTypedArray())
-    val manifest = patchClassLoader.getResources("META-INF/MANIFEST.MF")
+    val libsDir = File("build/libs/")
+    val candidates = libsDir.listFiles { file ->
+        val fileName = file.name
+        !fileName.contains("javadoc") &&
+                !fileName.contains("sources") &&
+                fileName.endsWith(".mpp")
+    }?.sortedByDescending { it.lastModified() }.orEmpty()
+    check(candidates.isNotEmpty()) { "No .mpp archive found in ${libsDir.absolutePath}" }
 
-    while (manifest.hasMoreElements()) {
-        Manifest(manifest.nextElement().openStream())
-            .mainAttributes
-            .getValue("Version")
-            ?.let {
-                generatePatchList(it, loadedPatches)
-            }
-    }
+    val patchFile = candidates.first()
+    val loadedPatches = loadPatchesFromJar(setOf(patchFile))
+    val version = JarFile(patchFile).use { jar ->
+        jar.manifest?.mainAttributes?.getValue("Version")
+    } ?: error("Missing 'Version' attribute in ${patchFile.name} MANIFEST.MF")
+
+    generatePatchList(version, loadedPatches)
 }
 
 @Suppress("DEPRECATION")

@@ -77,7 +77,7 @@ java -jar morphe-desktop-2.3.0-all.jar patch --patches=patches/build/libs/patche
 File xapk arm64 là bản `(1)` (có `config.arm64_v8a.apk`); bản không có `(1)` là armeabi-v7a. CLI ghép các split thành
 **một APK** trước khi vá, khác cách cũ (vá base và giữ split). Chữ ký (`7a11cf3d…4375`) và tên gói giống bản trên kho.
 
-**Giữ `D:\Jaecooietmap-patch\` (keystore + mật khẩu).** Ký bằng key khác thì không cài đè được.
+**Giữ `D:/Jaecoo/vietmap-patch/` (keystore + mật khẩu).** Ký bằng key khác thì không cài đè được.
 
 ## Cài lên xe
 

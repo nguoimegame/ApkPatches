@@ -1,5 +1,6 @@
 package app.jaecoo.extension.cluster;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Application;
 import android.content.pm.ApplicationInfo;
@@ -12,19 +13,19 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 
 /**
- * Runs inside a patched map app (Waze, Google Maps). The patch calls {@link #setIds} (a fixed list of view id
- * names) and then {@link #install} at the top of {@code Application.onCreate}. Whenever an Activity's
- * window sits on a display other than the main one (JaecooApp projects the app onto the
- * instrument cluster, which has no touch), the views with those ids are set to GONE; when the
- * window is back on the main display they get their old visibility back. See docs/design.md.
+ * Runs inside a patched map app (Waze, Google Maps). The patch calls {@link #install} and then
+ * {@link #setIds} (a fixed list of view id names) at the top of {@code Application.onCreate} (or
+ * at the end of {@code Application.<init>}). Whenever an Activity's window sits on a display
+ * other than the main one (JaecooApp projects the app onto the instrument cluster, which has no
+ * touch), the views with those ids are set to GONE; when the window is back on the main display
+ * they get their old visibility back. See docs/design.md.
  *
  * The first time an Activity shows up on a secondary display its view tree is written to
  * logcat once (tag {@code ApkPatches}, lines starting with {@code dump}), to find the ids of
@@ -36,9 +37,9 @@ public final class ClusterChrome {
 
     static final String TAG = "ApkPatches";
 
-    private static boolean installed;
-    private static String[] idNames = new String[0];
-    private static final Set<String> loggedErrors = new HashSet<>();
+    private static volatile boolean installed;
+    private static volatile String[] idNames = new String[0];
+    private static final Set<String> loggedErrors = Collections.synchronizedSet(new HashSet<String>());
 
     private static final HideState.Access<View> VIEW_ACCESS = new HideState.Access<View>() {
         @Override
@@ -52,9 +53,11 @@ public final class ClusterChrome {
         }
     };
 
-    /** Per window: what is hidden, the layout listener, whether its tree was dumped. */
+    /** Per window: what is hidden, the layout listener, scratch buffers, and resolved view ids. */
     private static final class WindowState {
         final HideState<View> hidden = new HideState<>(VIEW_ACCESS);
+        final List<View> stack = new ArrayList<>(32);
+        final List<View> matched = new ArrayList<>(16);
         ViewTreeObserver.OnGlobalLayoutListener listener;
         boolean dumped;
         int[] ids;
@@ -68,8 +71,23 @@ public final class ClusterChrome {
     /** The view id names to hide, comma separated. Called right after install(), before any Activity resumes. */
     public static void setIds(String commaSeparated) {
         try {
-            idNames = commaSeparated == null || commaSeparated.isEmpty()
-                    ? new String[0] : commaSeparated.split(",");
+            if (commaSeparated == null || commaSeparated.isEmpty()) {
+                idNames = new String[0];
+            } else {
+                String[] raw = commaSeparated.split(",");
+                List<String> clean = new ArrayList<>(raw.length);
+                for (String item : raw) {
+                    String trimmed = item.trim();
+                    if (!trimmed.isEmpty()) {
+                        clean.add(trimmed);
+                    }
+                }
+                idNames = clean.toArray(new String[0]);
+            }
+            for (WindowState state : windows.values()) {
+                state.ids = null;
+            }
+            Log.i(TAG, "cluster chrome configured, " + idNames.length + " ids");
         } catch (Throwable t) {
             logOnce("setIds", t);
         }
@@ -82,13 +100,23 @@ public final class ClusterChrome {
             }
             installed = true;
             app.registerActivityLifecycleCallbacks(new Callbacks());
-            Log.i(TAG, "cluster chrome installed, " + idNames.length + " ids");
+            Log.i(TAG, "cluster chrome installed");
         } catch (Throwable t) {
             logOnce("install", t);
         }
     }
 
     private static final class Callbacks implements Application.ActivityLifecycleCallbacks {
+        @Override
+        public void onActivityStarted(Activity activity) {
+            try {
+                attach(activity);
+                refresh(activity);
+            } catch (Throwable t) {
+                logOnce("start", t);
+            }
+        }
+
         @Override
         public void onActivityResumed(Activity activity) {
             try {
@@ -110,10 +138,6 @@ public final class ClusterChrome {
 
         @Override
         public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
-        }
-
-        @Override
-        public void onActivityStarted(Activity activity) {
         }
 
         @Override
@@ -150,7 +174,12 @@ public final class ClusterChrome {
 
     private static void detach(Activity activity) {
         WindowState state = windows.remove(activity);
-        if (state == null || activity.getWindow() == null) {
+        if (state == null) {
+            return;
+        }
+        state.stack.clear();
+        state.matched.clear();
+        if (activity.getWindow() == null) {
             return;
         }
         ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
@@ -167,17 +196,19 @@ public final class ClusterChrome {
         View decor = activity.getWindow().getDecorView();
         boolean secondary = displayId(activity, decor) != Display.DEFAULT_DISPLAY;
         if (!secondary) {
-            state.hidden.apply(false, new HashMap<String, List<View>>());
+            state.hidden.restoreAll();
             return;
         }
-        if (!state.dumped) {
+        if (!state.dumped && decor.getWidth() > 0 && decor.getHeight() > 0) {
             state.dumped = true;
             dump(activity, decor);
         }
         if (state.ids == null) {
             state.ids = resolveIds(activity);
         }
-        state.hidden.apply(true, collect(decor, state.ids));
+        collect(decor, state.ids, state.stack, state.matched);
+        state.hidden.apply(true, state.matched);
+        state.matched.clear();
     }
 
     private static int displayId(Activity activity, View decor) {
@@ -189,21 +220,31 @@ public final class ClusterChrome {
     }
 
     /**
-     * Resource ids for {@link #idNames}, 0 for a name this app version does not have. A renamed
-     * app (Google Maps as app.morphe.android.apps.maps) keeps its resources under the original
-     * package, so the package is taken from the app's own resources, not from getPackageName().
+     * Resolved non-zero resource ids for {@link #idNames}. A renamed app (Google Maps as
+     * app.morphe.android.apps.maps) keeps its resources under the original package, so the package
+     * is taken from the app's own resources, not from getPackageName().
      */
+    @SuppressLint("DiscouragedApi")
     private static int[] resolveIds(Activity activity) {
+        String[] names = idNames;
         Resources res = activity.getResources();
         String pkg = resourcePackage(activity, res);
-        int[] ids = new int[idNames.length];
-        for (int i = 0; i < idNames.length; i++) {
-            ids[i] = res.getIdentifier(idNames[i], "id", pkg);
-            if (ids[i] == 0) {
-                Log.i(TAG, "id not in this app: " + idNames[i]);
+        int[] temp = new int[names.length];
+        int count = 0;
+        for (String name : names) {
+            int id = res.getIdentifier(name, "id", pkg);
+            if (id == 0) {
+                Log.i(TAG, "id not in this app: " + name);
+            } else {
+                temp[count++] = id;
             }
         }
-        return ids;
+        if (count == temp.length) {
+            return temp;
+        }
+        int[] resolved = new int[count];
+        System.arraycopy(temp, 0, resolved, 0, count);
+        return resolved;
     }
 
     private static String resourcePackage(Activity activity, Resources res) {
@@ -221,29 +262,29 @@ public final class ClusterChrome {
         return activity.getPackageName();
     }
 
-    private static Map<String, List<View>> collect(View root, int[] ids) {
-        Map<Integer, String> wanted = new HashMap<>();
-        for (int i = 0; i < ids.length; i++) {
-            if (ids[i] != 0) {
-                wanted.put(ids[i], idNames[i]);
+    private static boolean containsId(int[] ids, int viewId) {
+        if (viewId == View.NO_ID || viewId == 0) {
+            return false;
+        }
+        for (int id : ids) {
+            if (id == viewId) {
+                return true;
             }
         }
-        Map<String, List<View>> found = new HashMap<>();
-        if (wanted.isEmpty()) {
-            return found;
+        return false;
+    }
+
+    private static void collect(View root, int[] ids, List<View> stack, List<View> out) {
+        out.clear();
+        if (ids.length == 0) {
+            return;
         }
-        List<View> stack = new ArrayList<>();
+        stack.clear();
         stack.add(root);
         while (!stack.isEmpty()) {
             View v = stack.remove(stack.size() - 1);
-            String name = wanted.get(v.getId());
-            if (name != null) {
-                List<View> list = found.get(name);
-                if (list == null) {
-                    list = new ArrayList<>();
-                    found.put(name, list);
-                }
-                list.add(v);
+            if (containsId(ids, v.getId())) {
+                out.add(v);
                 continue; // its children go with it
             }
             if (v instanceof ViewGroup) {
@@ -253,7 +294,6 @@ public final class ClusterChrome {
                 }
             }
         }
-        return found;
     }
 
     private static void dump(Activity activity, View root) {

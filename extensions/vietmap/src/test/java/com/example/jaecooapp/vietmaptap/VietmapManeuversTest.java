@@ -1,8 +1,8 @@
 package com.example.jaecooapp.vietmaptap;
 
 /**
- * Checks the table in {@link VietmapManeuvers} with plain Java (no JUnit); run by
- * {@code patch_vietmap.py --self-test}. Prints {@code ok}, throws {@link AssertionError} when wrong.
+ * Checks the table in {@link VietmapManeuvers} with plain Java; run by
+ * {@link VietmapManeuversJUnitTest} under {@code ./gradlew :extensions:vietmap:test}.
  */
 public final class VietmapManeuversTest {
 
@@ -18,11 +18,17 @@ public final class VietmapManeuversTest {
             {"off_ramp_slight_right", "SLIGHT_RIGHT"},
             {"fork_left", "KEEP_LEFT"},
             {"merge_right", "KEEP_RIGHT"},
+            {"merge", "MERGE"},
+            {"merge_straight", "MERGE"},
             {"on_ramp_left", "KEEP_LEFT"},
             {"uturn", "U_TURN"},
+            {"uturn_right", "U_TURN_RIGHT"},
             {"continue_uturn", "U_TURN"},
             {"roundabout_sharp_left", "ROUNDABOUT_ENTER"},
             {"rotary_straight", "ROUNDABOUT_ENTER"},
+            {"exit_roundabout", "ROUNDABOUT_EXIT"},
+            {"roundabout_exit", "ROUNDABOUT_EXIT"},
+            {"ferry", "FERRY"},
             {"arrive_left", "ARRIVE"},
             {"flag", "ARRIVE"},
             {"continue", "STRAIGHT"},
