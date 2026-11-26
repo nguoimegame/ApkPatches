@@ -34,4 +34,16 @@ object Constants {
         appIconColor = 0x1565C0,
         targets = listOf(AppTarget(version = "3.4.4")),
     )
+
+    /**
+     * ChatGPT 1.2026.307 (APKPure xapk). tools/patch_bundle.py hands the CLI the base APK on its
+     * own (splits kept apart), so the patch sees a plain APK.
+     */
+    val COMPATIBILITY_CHATGPT = Compatibility(
+        name = "ChatGPT",
+        packageName = "com.openai.chatgpt",
+        apkFileType = ApkFileType.APK,
+        appIconColor = 0x10A37F,
+        targets = listOf(AppTarget(version = "1.2026.307")),
+    )
 }
