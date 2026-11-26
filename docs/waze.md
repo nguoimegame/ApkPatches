@@ -5,7 +5,10 @@ Hai bản vá trong `patches/.../waze/WazePatches.kt`:
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ: `Speedometer`, `mainReportButtonContainer`,
   `animReportButtonContainer`, `alerterFrame`, `alertsContainer`, `leftMenuButtonContainer`,
-  `rightMenuButtonContainer`, `imgEndNavButton`, `dragHandle`. Không ẩn `NavBar` và thanh ETA.
+  `rightMenuButtonContainer`, `imgEndNavButton`, `dragHandle`, và thanh rẽ hướng phía trên
+  (`navBarHovBar`, `laneGuidanceView`, `navBarContentContainer`; chủ xe yêu cầu 2026-11-26). Không ẩn thanh ETA.
+  Thanh rẽ (`com.waze.navbar.f`, layout `navbar`) không có id riêng: `NavBar` nằm trên thẻ `<merge>` nên
+  LayoutInflater bỏ qua, vì vậy ẩn ba khung con của nó. Thanh này do màn chính Compose tạo bằng code.
   Thanh tìm kiếm chưa có id: dò trên xe (xem how-to-patch.md).
 
 ## Chữ ký

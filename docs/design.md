@@ -5,6 +5,7 @@
 > - Không có script `tools/patch_apk.py`: dùng thẳng CLI, xem `docs/how-to-patch.md`.
 > - Vietmap: CLI ghép xapk thành một APK (không giữ split như bản cũ). Mở được trên emulator; cài đè lên bản split trên xe chưa thử.
 > - Danh sách ẩn của Google Maps mới có id màn bản đồ; id màn dẫn đường còn thiếu.
+> - 2026-11-26: chủ xe muốn ẩn cả thanh rẽ hướng của Waze trên đồng hồ (ngược với mục "Không ẩn `NavBar`" bên dưới). Id `NavBar` không dùng được (nằm trên thẻ `<merge>`), nên ẩn `navBarHovBar`, `laneGuidanceView`, `navBarContentContainer`. Xem `docs/waze.md`.
 
 # Project ApkPatches: vá APK bản đồ cho head unit Jaecoo
 

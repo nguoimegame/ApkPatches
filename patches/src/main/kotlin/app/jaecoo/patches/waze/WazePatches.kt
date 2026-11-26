@@ -28,8 +28,15 @@ val wazeAutomotiveFixPatch = patch(
     }
 }
 
-/** View ids from the Waze resources (aapt2 dump); the search bar is not known yet, see docs/waze.md. */
+/**
+ * View ids from the Waze resources (aapt2 dump); the search bar is not known yet, see docs/waze.md.
+ * The turn bar (com.waze.navbar.f, layout `navbar`) has no id of its own: `NavBar` sits on the
+ * layout's <merge> tag, which LayoutInflater drops, so its three children are hidden instead.
+ */
 private val WAZE_HIDDEN_IDS = listOf(
+    "navBarHovBar",
+    "laneGuidanceView",
+    "navBarContentContainer",
     "Speedometer",
     "mainReportButtonContainer",
     "animReportButtonContainer",
