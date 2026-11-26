@@ -1,0 +1,59 @@
+# ApkPatches
+
+Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + script Python) cho các app chạy trên head unit Jaecoo (J7, J5), dùng cùng `JaecooApp`.
+
+## Cấu trúc repo
+
+- `patches/src/main/kotlin/app/jaecoo/patches/`:
+  - `shared/Constants.kt`: khai báo `Compatibility` (tên gói, `ApkFileType`, phiên bản đích) cho từng app.
+  - `shared/cluster/ClusterChromePatch.kt`: bản vá dùng chung gắn `ClusterChrome` (`extensions/cluster.mpe`) vào `Application.onCreate` (hoặc cuối `<init>` khi không có `onCreate`).
+  - `waze/WazePatches.kt`: `Waze automotive fix` (`CommonUtils.isAutomotiveOS` trả `false`) và `Waze cluster chrome`.
+  - `googlemaps/GoogleMapsPatches.kt`: `Google Maps cluster chrome` (chạy trước bản vá microG cộng đồng đổi tên gói thành `app.morphe.android.apps.maps`).
+  - `vietmap/VietmapPatches.kt`: `Vietmap navinfo` (chèn `VietmapTap.onCall` vào `MainActivity.onMethodCall`, gắn `extensions/vietmap.mpe`, thêm `com.example.jaecooapp` vào `<queries>`).
+  - `chatgpt/ChatGptPatches.kt` & `SafeVibratorCalls.kt`: `ChatGPT no vibrator` (rewrite `invoke-virtual(/range)` tới `android.os.Vibrator` sang `SafeVibrator` trong `extensions/chatgpt.mpe`) và `ChatGPT min SDK 30`.
+- `extensions/`:
+  - `cluster/` (`ClusterChrome.java`, `HideState.java`): ẩn view khi cửa sổ nằm trên display khác `Display.DEFAULT_DISPLAY`, khôi phục trạng thái gốc khi về màn chính; log chế độ dò dưới tag `ApkPatches`.
+  - `vietmap/` (`VietmapTap.java`, `VietmapManeuvers.java`, `NavInfoClient.java`): đọc `MethodCall` Flutter và gửi snapshot theo hợp đồng navinfo về `JaecooApp` (tag `JaecooTap`).
+  - `chatgpt/` (`SafeVibrator.java`): hàm bọc null-safe cho `android.os.Vibrator`.
+- `tools/`:
+  - `patch_apk.py` (+ `test_patch_apk.py`): gói lệnh Morphe CLI cho APK đơn (Waze, Google Maps, Vietmap), bắt lỗi patch bị skip/SEVERE, hỗ trợ `--expect-cert` khóa SHA-256 chứng chỉ và ghi file nguyên tử.
+  - `patch_bundle.py` (+ `test_patch_bundle.py`, `testdata/`): vá APK chính của XAPK bằng Morphe CLI mà vẫn giữ nguyên các split, hạ `minSdkVersion` các split khớp base, kiểm toàn vẹn resource ID và chứng chỉ (`--expect-cert`).
+  - `dex.py` (+ `test_dex.py`): đọc DEX / disassemble thuần Python không cần JDK hay apktool để dò string, caller và method khi app đổi phiên bản.
+- `docs/`: [design.md](docs/design.md), [how-to-patch.md](docs/how-to-patch.md), [waze.md](docs/waze.md), [vietmap.md](docs/vietmap.md), [googlemaps.md](docs/googlemaps.md), [chatgpt.md](docs/chatgpt.md).
+
+## Luật cứng (không được vi phạm)
+
+1. **Giấy phép GPL-3.0 + điều khoản mục 7 của Morphe:**
+   - **Không bao giờ đưa code của `ApkPatches` vào `JaecooApp` hoặc `JaecooAssistant`.**
+   - Không dùng chữ `morphe` hay `revanced` trong tên gói Kotlin/Java, tên repo hay tên sản phẩm.
+2. **Không commit bí mật hoặc APK:**
+   - Tuyệt đối không commit keystore (`*.jks`, `*.keystore`, `*.p12`), `password.txt`, `morphe-signing.key`, token GitHub, file `.apk`/`.xapk`/`.apks`/`.apkm`/`.mpp`, hay thư mục `work/`/`morphe-data/`.
+   - Truyền mật khẩu cho `tools/patch_bundle.py` qua biến môi trường `APKPATCHES_KS_PASS`, không hardcode vào script hay tài liệu.
+3. **Giữ đồng bộ hợp đồng `navinfo`:**
+   - Bản gốc của `NavInfoClient.java` nằm ở `../JaecooApp/tools/navinfo/NavInfoClient.java`. Bản sao tại `extensions/vietmap/src/main/java/com/example/jaecooapp/navinfo/client/NavInfoClient.java` phải giữ **giống hệt**. Khi sửa hợp đồng, đối chiếu `../JaecooApp/docs/navinfo-contract.md`.
+4. **Không làm crash app đích & không đổi giao diện màn giữa:**
+   - Mọi lỗi runtime trong extension (`ClusterChrome`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`) phải được bắt an toàn để không làm app crash.
+   - `ClusterChrome` chỉ ẩn view trên display phụ (`displayId != Display.DEFAULT_DISPLAY`) và khôi phục đúng trạng thái app đặt lần cuối khi quay về màn chính.
+5. **Tương thích Android API 26 cho patch:**
+   - Module `patches` chạy `checkAndroidApi` (AnimalSniffer + D8 desugar ở API 26). Không dùng API JDK không có trên Android 8+.
+
+## Kiểm tra bắt buộc trước khi báo xong
+
+- Sửa Kotlin/Java (patches hoặc extensions):
+  ```powershell
+  ./gradlew check
+  ```
+  (Chạy unit test của `:patches` và `:extensions:*` cùng `checkAndroidApi`.)
+- Build file `.mpp` phát hành:
+  ```powershell
+  ./gradlew buildAndroid
+  ```
+  (Cần JDK 21+, `ANDROID_HOME`, và `GITHUB_ACTOR`/`GITHUB_TOKEN` có quyền `read:packages` cho `maven.pkg.github.com/MorpheApp/registry`.)
+- Sửa Python trong `tools/`:
+  ```powershell
+  python -I -m unittest discover -s tools -p "test_*.py"
+  ```
+
+## Hệ sinh thái & Repo liên quan
+
+@../SYSTEM_MAP.md

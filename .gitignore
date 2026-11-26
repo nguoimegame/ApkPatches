@@ -148,3 +148,6 @@ work/
 
 # Python
 __pycache__/
+
+# Claude Code skill junctions (mirrored from .agent/skills/)
+.claude/skills/
