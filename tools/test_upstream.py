@@ -481,5 +481,72 @@ class VerifyWazeDexTest(unittest.TestCase):
             self.assertTrue(any('StartStateSheet' in m for m in p3), p3)
 
 
+class UpdateAppsJsonTest(unittest.TestCase):
+    def test_update_apps_json_updates_only_target_app_fields(self):
+        initial = [
+            {
+                'id': 'microg',
+                'name': 'MicroG',
+                'version': '0.3.13',
+                'downloadUrl': 'https://example.com/microg.apk',
+                'fileSize': '100.7 MB',
+            },
+            {
+                'id': 'waze',
+                'name': 'Waze Navigation & Live Traffic',
+                'packageName': 'com.waze',
+                'descriptions': {'vi': 'Bản đồ Waze', 'en': 'Waze map'},
+                'category': 'Navigation',
+                'version': '5.24.5.0',
+                'iconUrl': '/icons/waze.webp',
+                'downloadUrl': 'https://file.japp.cloud/old.apk',
+                'fileSize': '166.80 MB',
+                'sha256': '0' * 64,
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, 'apps.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump(initial, f, ensure_ascii=False, indent=2)
+
+            rc = upstream.main([
+                'update-apps-json',
+                '--file', p,
+                '--app-id', 'waze',
+                '--version', '5.25.0.0',
+                '--download-url', 'https://file.japp.cloud/Waze_Mod_V17.2-jaecoo-patched.apk',
+                '--size-bytes', str(168142545),
+                '--sha256', 'a' * 64,
+            ])
+            self.assertEqual(rc, 0)
+
+            with open(p, encoding='utf-8') as f:
+                updated = json.load(f)
+            self.assertEqual(updated[0], initial[0])
+            waze = updated[1]
+            self.assertEqual(waze['version'], '5.25.0.0')
+            self.assertEqual(waze['downloadUrl'], 'https://file.japp.cloud/Waze_Mod_V17.2-jaecoo-patched.apk')
+            self.assertEqual(waze['fileSize'], '160.35 MB')
+            self.assertEqual(waze['sha256'], 'a' * 64)
+            self.assertEqual(waze['descriptions'], {'vi': 'Bản đồ Waze', 'en': 'Waze map'})
+            self.assertEqual(waze['iconUrl'], '/icons/waze.webp')
+
+    def test_update_apps_json_fails_when_app_id_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, 'apps.json')
+            with open(p, 'w', encoding='utf-8') as f:
+                json.dump([{'id': 'microg'}], f)
+            rc = upstream.main([
+                'update-apps-json',
+                '--file', p,
+                '--app-id', 'waze',
+                '--version', '5.24.5.0',
+                '--download-url', 'https://file.japp.cloud/waze.apk',
+                '--size-bytes', '1048576',
+                '--sha256', 'b' * 64,
+            ])
+            self.assertNotEqual(rc, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

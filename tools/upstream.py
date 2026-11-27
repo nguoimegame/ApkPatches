@@ -465,6 +465,7 @@ def _cmd_verify_waze(args):
         })
         _write_github_output(args.github_output, {
             'patched_sha256': report['patched_sha256'],
+            'patched_size_bytes': os.path.getsize(args.apk),
             'apk_package': pkg,
             'apk_version_code': ver_code,
             'apk_version_name': ver_name,
@@ -480,6 +481,63 @@ def _cmd_verify_waze(args):
             print(f'VERIFY ERROR: {p}', file=sys.stderr)
         return 5
     print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
+    """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
+    if size_bytes <= 0:
+        raise ValueError(f'size_bytes must be positive, got {size_bytes}')
+    norm_sha = (sha256 or '').strip().lower()
+    if not re.fullmatch(r'[0-9a-f]{64}', norm_sha):
+        raise ValueError(f'Invalid SHA-256 digest: {sha256!r}')
+
+    with open(apps_path, encoding='utf-8') as f:
+        apps = json.load(f)
+    if not isinstance(apps, list):
+        raise ValueError(f'Expected JSON array in {apps_path}')
+
+    target = None
+    for entry in apps:
+        if isinstance(entry, dict) and entry.get('id') == app_id:
+            target = entry
+            break
+    if target is None:
+        raise ValueError(f'App id {app_id!r} not found in {apps_path}')
+
+    target['version'] = str(version).strip()
+    target['downloadUrl'] = str(download_url).strip()
+    target['fileSize'] = f'{size_bytes / 1048576:.2f} MB'
+    target['sha256'] = norm_sha
+
+    tmp_path = apps_path + '.tmp'
+    with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(apps, f, ensure_ascii=False, indent=2)
+        f.write('\n')
+    os.replace(tmp_path, apps_path)
+    return target
+
+
+def _cmd_update_apps_json(args):
+    try:
+        updated = update_apps_json(
+            apps_path=args.file,
+            app_id=args.app_id,
+            version=args.version,
+            download_url=args.download_url,
+            size_bytes=args.size_bytes,
+            sha256=args.sha256,
+        )
+    except Exception as e:
+        print(f'Failed to update apps.json: {e}', file=sys.stderr)
+        return 2
+    print(json.dumps({
+        'id': updated['id'],
+        'version': updated['version'],
+        'downloadUrl': updated['downloadUrl'],
+        'fileSize': updated['fileSize'],
+        'sha256': updated['sha256'],
+    }, ensure_ascii=False))
     return 0
 
 
@@ -518,6 +576,14 @@ def main(argv=None):
     p_vw.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vw.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
+    p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
+    p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
+    p_ua.add_argument('--version', required=True, help='APK versionName (e.g. 5.24.5.0)')
+    p_ua.add_argument('--download-url', required=True, help='public R2 download URL')
+    p_ua.add_argument('--size-bytes', type=int, required=True, help='APK file size in bytes')
+    p_ua.add_argument('--sha256', required=True, help='64-hex SHA-256 of patched APK')
+
     args = ap.parse_args(argv)
     if args.cmd == 'check':
         return _cmd_check(args)
@@ -525,6 +591,8 @@ def main(argv=None):
         return _cmd_download(args)
     if args.cmd == 'verify-waze':
         return _cmd_verify_waze(args)
+    if args.cmd == 'update-apps-json':
+        return _cmd_update_apps_json(args)
     return 2
 
 

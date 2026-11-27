@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      publish_r2_and_store:
+        description: 'Upload APK lên Cloudflare R2 (jaecoo-app) và cập nhật apps.json trên nhánh beta của JaecooServer'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -28,6 +33,10 @@ env:
   MORPHE_CLI_VERSION: '2.3.0'
   MORPHE_CLI_SHA256: 'e0e49525e1fbe1108d6cfd7398d39e0cd489c58a753e63653c1e8f11a0099757'
   DEFAULT_WAZE_EXPECT_CERT: 'ad0c2d82'
+  R2_BUCKET: 'jaecoo-app'
+  R2_PUBLIC_BASE_URL: 'https://file.japp.cloud'
+  JAECOOSERVER_REPO: 'nguoimegame/JaecooServer'
+  JAECOOSERVER_BRANCH: 'beta'
 
 jobs:
   check-upstream:
@@ -295,6 +304,84 @@ jobs:
               --notes-file "release-notes.md" \
               --prerelease
           fi
+
+      - name: Validate Cloudflare R2 & JaecooServer secrets
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          JAECOOSERVER_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=(CLOUDFLARE_ACCOUNT_ID)
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || MISSING+=(CLOUDFLARE_API_TOKEN)
+          [ -n "$JAECOOSERVER_TOKEN" ] || MISSING+=(JAECOOSERVER_TOKEN)
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Thiếu GitHub Secrets để đẩy lên R2 và JaecooServer: ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Upload patched APK to Cloudflare R2 (jaecoo-app)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 r2 object put \
+            "${R2_BUCKET}/${OUT_FILENAME}" \
+            --file "$RUNNER_TEMP/out/$OUT_FILENAME" \
+            --content-type "application/vnd.android.package-archive" \
+            --remote
+          curl -fsI --retry 3 "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" | head -n 15
+
+      - name: Checkout JaecooServer (beta)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        uses: actions/checkout@v5
+        with:
+          repository: nguoimegame/JaecooServer
+          ref: beta
+          token: ${{ secrets.JAECOOSERVER_TOKEN }}
+          lfs: false
+          path: jaecooserver
+
+      - name: Update apps.json on JaecooServer (beta)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          APK_VERSION_NAME: ${{ steps.verify.outputs.apk_version_name }}
+          PATCHED_SHA256: ${{ steps.verify.outputs.patched_sha256 }}
+          PATCHED_SIZE_BYTES: ${{ steps.verify.outputs.patched_size_bytes }}
+        run: |
+          set -euo pipefail
+          python3 -I -X utf8 tools/upstream.py update-apps-json \
+            --file jaecooserver/server/src/data/apps.json \
+            --app-id waze \
+            --version "$APK_VERSION_NAME" \
+            --download-url "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" \
+            --size-bytes "$PATCHED_SIZE_BYTES" \
+            --sha256 "$PATCHED_SHA256"
+
+          cd jaecooserver
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add server/src/data/apps.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(apps): update waze ${VERSION_NAME} (${APK_VERSION_NAME})"
+            git pull --rebase --autostash origin "$JAECOOSERVER_BRANCH"
+            git push origin "HEAD:refs/heads/$JAECOOSERVER_BRANCH"
+          else
+            echo "server/src/data/apps.json already up to date."
+          fi
+
+      - name: Trigger JaecooServer site deploy
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          GH_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: gh api "repos/${JAECOOSERVER_REPO}/dispatches" -f event_type=publish-apk
 
       - name: Remove temporary keystore
         if: always()

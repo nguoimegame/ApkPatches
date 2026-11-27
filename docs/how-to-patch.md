@@ -40,13 +40,15 @@ hạ minSdk cho bằng APK chính nếu khác, ký lại cùng khóa. Mật kh�
 
 Workflow `.github/workflows/auto-patch-waze.yml` chạy định kỳ mỗi ngày (`07:15` giờ Việt Nam, hoặc bấm tay qua `workflow_dispatch`) bằng `tools/upstream.py`:
 1. Kiểm tra bản `overwrite` (`com.waze`, Android 10+, AA, kênh `stable`) mới nhất trên `https://wazemod.io.vn/#download` và đối chiếu với các tag `waze-*` đã có trên GitHub Releases.
-2. Khi có bản mới (hoặc bật `force_rebuild`): build `.mpp`, tải APK gốc kèm kiểm tra SHA-256, chạy `tools/patch_apk.py --force` với khóa ký cố định, dùng `tools/upstream.py verify-waze` kiểm tra bytecode (`isAutomotiveOS`, `ClusterChrome`, `StartStateSheet`) cùng chứng chỉ và resource ID, rồi xuất lên **GitHub Releases (Pre-release)** và **Actions Artifact**. Nếu bước vá lỗi (ví dụ app gốc đổi cấu trúc làm trượt fingerprint), workflow tự tạo GitHub Issue cảnh báo.
+2. Khi có bản mới (hoặc bật `force_rebuild`): build `.mpp`, tải APK gốc kèm kiểm tra SHA-256, chạy `tools/patch_apk.py --force` với khóa ký cố định, dùng `tools/upstream.py verify-waze` kiểm tra bytecode (`isAutomotiveOS`, `ClusterChrome`, `StartStateSheet`) cùng chứng chỉ và resource ID, đăng lên **GitHub Releases (Pre-release)** + **Actions Artifact**, đồng thời upload APK lên Cloudflare R2 bucket `jaecoo-app` (`https://file.japp.cloud/<file>`) và cập nhật `server/src/data/apps.json` trên nhánh `beta` của `JaecooServer` (kích hoạt `repository_dispatch: publish-apk`). Nếu bước vá lỗi (ví dụ app gốc đổi cấu trúc làm trượt fingerprint), workflow tự tạo GitHub Issue cảnh báo.
 
 Cấu hình trong `Settings > Secrets and variables > Actions` của repo:
-- **Secret `WAZE_KEYSTORE_BASE64` (bắt buộc):** nội dung Base64 của `D:/Jaecoo/morphe-data/morphe.keystore` (SHA-256 `ad0c2d82…1ecc`):
+- **Secret `WAZE_KEYSTORE_BASE64` (bắt buộc):** nội dung Base64 của `D:/Jaecoo/morphe-data/morphe.keystore` (SHA-256 `ad0c2d82…1ecc`, dùng chung cho toàn bộ các app tự động vá):
   ```powershell
   [Convert]::ToBase64String([IO.File]::ReadAllBytes("D:\Jaecoo\morphe-data\morphe.keystore")) | Set-Clipboard
   ```
+- **Secret `CLOUDFLARE_ACCOUNT_ID` & `CLOUDFLARE_API_TOKEN` (bắt buộc khi đẩy R2):** quyền ghi R2 bucket `jaecoo-app` (giống repo `JaecooApp`/`JaecooServer`).
+- **Secret `JAECOOSERVER_TOKEN` (bắt buộc khi cập nhật kho app):** Fine-grained PAT cho `nguoimegame/JaecooServer` với quyền `Contents: Read and write` để commit `apps.json` lên `beta` và gửi `repository_dispatch`.
 - **Secret `MORPHE_PACKAGES_TOKEN` (khuyến nghị):** GitHub PAT (classic) có quyền `read:packages` để tải `morphe-patcher` từ `maven.pkg.github.com/MorpheApp/registry`.
 - **Tùy chọn nâng cao:** Secret `WAZE_KEYSTORE_PASS`, Variable `WAZE_KEYSTORE_ALIAS` (chỉ đặt nếu đổi sang JKS/PKCS12 riêng), và Variable `WAZE_EXPECT_CERT` (mặc định `ad0c2d82`).
 
