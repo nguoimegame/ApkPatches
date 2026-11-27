@@ -28,9 +28,11 @@ import patch_bundle as pb  # noqa: E402
 
 
 def build_cli_command(java, cli, patches, keystore, out_apk, input_path, temp_dir,
-                      alias=None, password=None, enable=(), exclusive=False):
+                      alias=None, password=None, enable=(), exclusive=False, force=False):
     """Assemble the Morphe CLI invocation without exposing secrets outside argv."""
     cmd = [java, '-jar', cli, 'patch']
+    if force:
+        cmd.append('--force')
     cmd += ['--patches=' + p for p in patches]
     cmd += ['--enable=' + name for name in enable]
     if exclusive:
@@ -50,6 +52,8 @@ def main(argv=None):
     ap.add_argument('--patches', action='append', required=True, help='.mpp file (repeatable)')
     ap.add_argument('--enable', action='append', default=[], help='patch name to enable explicitly (repeatable)')
     ap.add_argument('--exclusive', action='store_true', help='disable patches not named via --enable')
+    ap.add_argument('-f', '--force', action='store_true',
+                    help='bypass target version string check while still requiring every patch to apply')
     ap.add_argument('--keystore', required=True)
     ap.add_argument('--alias', help='keystore entry alias (required for JKS/PKCS12; omit for Morphe BKS default)')
     ap.add_argument('--expect-cert', help='expected certificate SHA-256 hex prefix (guards in-place updates)')
@@ -97,6 +101,7 @@ def main(argv=None):
             password=password,
             enable=args.enable,
             exclusive=args.exclusive,
+            force=args.force,
         )
         log = pb._run(cmd, 'Morphe CLI')
         for line in log.splitlines():

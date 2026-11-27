@@ -49,6 +49,19 @@ class BuildCliCommandTest(unittest.TestCase):
         self.assertIn('--keystore-password=secret', cmd)
         self.assertIn('--keystore-entry-password=secret', cmd)
 
+    def test_force_flag_passed_to_morphe_cli(self):
+        cmd = pa.build_cli_command(
+            java='java',
+            cli='morphe.jar',
+            patches=['p.mpp'],
+            keystore='morphe.keystore',
+            out_apk='out.apk.tmp',
+            input_path='waze.apk',
+            temp_dir='tmp',
+            force=True,
+        )
+        self.assertIn('--force', cmd)
+
     def test_main_requires_password_when_alias_given(self):
         saved = os.environ.pop('APKPATCHES_KS_PASS', None)
         try:

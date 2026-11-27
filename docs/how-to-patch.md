@@ -36,6 +36,20 @@ hạ minSdk cho bằng APK chính nếu khác, ký lại cùng khóa. Mật kh�
 `APKPATCHES_KS_PASS`. Ví dụ và giới hạn: [chatgpt.md](chatgpt.md). Test của các script Python:
 `python -I -m unittest discover -s tools -p "test_*.py"`.
 
+## Tự động kiểm tra và vá hàng ngày (GitHub Actions)
+
+Workflow `.github/workflows/auto-patch-waze.yml` chạy định kỳ mỗi ngày (`07:15` giờ Việt Nam, hoặc bấm tay qua `workflow_dispatch`) bằng `tools/upstream.py`:
+1. Kiểm tra bản `overwrite` (`com.waze`, Android 10+, AA, kênh `stable`) mới nhất trên `https://wazemod.io.vn/#download` và đối chiếu với các tag `waze-*` đã có trên GitHub Releases.
+2. Khi có bản mới (hoặc bật `force_rebuild`): build `.mpp`, tải APK gốc kèm kiểm tra SHA-256, chạy `tools/patch_apk.py --force` với khóa ký cố định, dùng `tools/upstream.py verify-waze` kiểm tra bytecode (`isAutomotiveOS`, `ClusterChrome`, `StartStateSheet`) cùng chứng chỉ và resource ID, rồi xuất lên **GitHub Releases (Pre-release)** và **Actions Artifact**. Nếu bước vá lỗi (ví dụ app gốc đổi cấu trúc làm trượt fingerprint), workflow tự tạo GitHub Issue cảnh báo.
+
+Cấu hình trong `Settings > Secrets and variables > Actions` của repo:
+- **Secret `WAZE_KEYSTORE_BASE64` (bắt buộc):** nội dung Base64 của `D:/Jaecoo/morphe-data/morphe.keystore` (SHA-256 `ad0c2d82…1ecc`):
+  ```powershell
+  [Convert]::ToBase64String([IO.File]::ReadAllBytes("D:\Jaecoo\morphe-data\morphe.keystore")) | Set-Clipboard
+  ```
+- **Secret `MORPHE_PACKAGES_TOKEN` (khuyến nghị):** GitHub PAT (classic) có quyền `read:packages` để tải `morphe-patcher` từ `maven.pkg.github.com/MorpheApp/registry`.
+- **Tùy chọn nâng cao:** Secret `WAZE_KEYSTORE_PASS`, Variable `WAZE_KEYSTORE_ALIAS` (chỉ đặt nếu đổi sang JKS/PKCS12 riêng), và Variable `WAZE_EXPECT_CERT` (mặc định `ad0c2d82`).
+
 ## Test trên emulator
 
 Chuẩn test: hai AVD trong `~/.android/avd`. Chưa có emulator x86 nào chạy được cả 4 app.

@@ -32,6 +32,10 @@ Bản trên kho (`Waze_Mod_..-patched-morphe.apk`) ký `CN=Morphe`, SHA-256 `ad0
 `D:/Jaecoo/morphe-data/morphe.keystore` cho ra đúng chứng chỉ này (đã kiểm 2026-11-25), nên cập nhật đè
 được, không phải gỡ. Không có `D:/Jaecoo/waze-patch/` như tài liệu cũ ghi.
 
+## Tự động vá bản mới
+
+Workflow `.github/workflows/auto-patch-waze.yml` kết hợp `tools/upstream.py` tự kiểm tra `https://wazemod.io.vn/#download` hàng ngày (nhánh `Stable` · `Cài đè` · `Android 10+` · `AA`), tải APK gốc kiểm SHA-256, vá bằng `tools/patch_apk.py --force`, kiểm tĩnh bytecode bằng `tools/upstream.py verify-waze`, và đăng bản **Pre-release** `waze-<version>-<buildId>` trên GitHub Releases (xem cách cài secret tại [how-to-patch.md](how-to-patch.md)).
+
 ## Trạng thái
 
 - Kiểm tĩnh trên APK vá (2026-11-25): hai bản vá áp dụng được; `isAutomotiveOS` = `const/4 v0,0; return v0`;

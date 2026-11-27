@@ -1,0 +1,485 @@
+"""Tests for tools/upstream.py (upstream version check, verified APK download, Waze DEX check)."""
+import hashlib
+import http.server
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import upstream  # noqa: E402
+
+
+def _uleb(value):
+    out = bytearray()
+    while True:
+        b = value & 0x7F
+        value >>= 7
+        if value:
+            b |= 0x80
+        out.append(b)
+        if not value:
+            return bytes(out)
+
+
+def _build_waze_test_apk(path, auto_return_zero=True, include_set_tags=True, include_sheet_guard=True):
+    """Build a real minimal APK zip whose classes.dex holds the three Waze patch targets."""
+    sheet_marker = 'com.waze.main_screen.StartStateSheet (StartStateSheet.kt:42)'
+    strings = sorted([
+        'Landroid/app/Application;',
+        'Landroid/content/Context;',
+        'Landroidx/car/app/utils/CommonUtils;',
+        'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+        'Lcom/waze/main_screen/StartStateSheetKt;',
+        'Lcom/waze/mobile/WazeMobileApplication;',
+        'Ljava/lang/Object;',
+        '[Ljava/lang/String;',
+        ' StartStateSheet',
+        'I',
+        'V',
+        'Z',
+        'ZL',
+        'install',
+        'isAutomotiveOS',
+        'isOnSecondaryDisplay',
+        'onCreate',
+        'setIds',
+        'setTags',
+        'StartStateSheet',
+        sheet_marker,
+    ], key=lambda s: s.encode('utf-16-be'))
+    s_idx = {s: i for i, s in enumerate(strings)}
+
+    types = [
+        'Ljava/lang/Object;',
+        'V',
+        'Z',
+        'Landroid/content/Context;',
+        'Landroid/app/Application;',
+        '[Ljava/lang/String;',
+        'Landroidx/car/app/utils/CommonUtils;',
+        'Lcom/waze/mobile/WazeMobileApplication;',
+        'Lcom/waze/main_screen/StartStateSheetKt;',
+        'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+    ]
+    t_idx = {t: i for i, t in enumerate(types)}
+
+    # Protos:
+    # 0: ()V
+    # 1: ()Z
+    # 2: (Landroid/content/Context;)Z
+    # 3: (Landroid/app/Application;)V
+    # 4: ([Ljava/lang/String;)V
+    buf = bytearray(0x70)
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    # Parameter type_lists
+    p_ctx = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Landroid/content/Context;']))
+    align4()
+    p_app = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Landroid/app/Application;']))
+    align4()
+    p_arr = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['[Ljava/lang/String;']))
+    align4()
+
+    str_off = len(buf)
+    buf.extend(b'\x00' * (4 * len(strings)))
+
+    type_off = len(buf)
+    for t in types:
+        buf.extend(struct.pack('<I', s_idx[t]))
+
+    proto_off = len(buf)
+    protos = [
+        (s_idx['V'], t_idx['V'], 0),
+        (s_idx['Z'], t_idx['Z'], 0),
+        (s_idx['ZL'], t_idx['Z'], p_ctx),
+        (s_idx['V'], t_idx['V'], p_app),
+        (s_idx['V'], t_idx['V'], p_arr),
+    ]
+    for shorty, ret, params_off in protos:
+        buf.extend(struct.pack('<III', shorty, ret, params_off))
+
+    # Methods MUST be sorted by (class_idx, name_idx, proto_idx) or indexed directly.
+    methods = [
+        # 0: CommonUtils->isAutomotiveOS(Context)Z
+        (t_idx['Landroidx/car/app/utils/CommonUtils;'], 2, s_idx['isAutomotiveOS']),
+        # 1: WazeMobileApplication->onCreate()V
+        (t_idx['Lcom/waze/mobile/WazeMobileApplication;'], 0, s_idx['onCreate']),
+        # 2: StartStateSheetKt->StartStateSheet()V
+        (t_idx['Lcom/waze/main_screen/StartStateSheetKt;'], 0, s_idx['StartStateSheet']),
+        # 3: ClusterChrome->install(Application)V
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 3, s_idx['install']),
+        # 4: ClusterChrome->isOnSecondaryDisplay()Z
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 1, s_idx['isOnSecondaryDisplay']),
+        # 5: ClusterChrome->setIds([String)V
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 4, s_idx['setIds']),
+        # 6: ClusterChrome->setTags([String)V
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 4, s_idx['setTags']),
+    ]
+    meth_off = len(buf)
+    for cls_i, proto_i, name_i in methods:
+        buf.extend(struct.pack('<HHI', cls_i, proto_i, name_i))
+
+    cls_off = len(buf)
+    buf.extend(b'\x00' * (32 * 3))
+
+    for i, s in enumerate(strings):
+        struct.pack_into('<I', buf, str_off + 4 * i, len(buf))
+        raw = s.encode('utf-8')
+        buf.extend(_uleb(len(s)) + raw + b'\x00')
+
+    # Code 0: CommonUtils.isAutomotiveOS -> const/4 v0, (0 or 1); return v0
+    align4()
+    code_auto = len(buf)
+    lit = 0 if auto_return_zero else 1
+    insns_auto = struct.pack('<HH', 0x0012 | ((lit & 0xF) << 12), 0x000F)
+    buf.extend(struct.pack('<HHHHII', 2, 1, 0, 0, 0, len(insns_auto) // 2) + insns_auto)
+
+    # Code 1: WazeMobileApplication.onCreate -> invoke-static install, setIds, [setTags], return-void
+    align4()
+    code_oncreate = len(buf)
+    calls = [
+        struct.pack('<HHH', 0x1071, 3, 0x0000),  # invoke-static {v0}, ClusterChrome->install
+        struct.pack('<HHH', 0x1071, 5, 0x0000),  # invoke-static {v0}, ClusterChrome->setIds
+    ]
+    if include_set_tags:
+        calls.append(struct.pack('<HHH', 0x1071, 6, 0x0000))  # invoke-static {v0}, ClusterChrome->setTags
+    calls.append(struct.pack('<H', 0x000E))  # return-void
+    insns_oncreate = b''.join(calls)
+    buf.extend(struct.pack('<HHHHII', 2, 1, 1, 0, 0, len(insns_oncreate) // 2) + insns_oncreate)
+
+    # Code 2: StartStateSheet -> [invoke-static isOnSecondaryDisplay], const-string marker, return-void
+    align4()
+    code_sheet = len(buf)
+    sheet_ops = []
+    if include_sheet_guard:
+        sheet_ops.append(struct.pack('<HHH', 0x0071, 4, 0x0000))  # invoke-static {}, isOnSecondaryDisplay
+        sheet_ops.append(struct.pack('<H', 0x000A))               # move-result v0
+    sheet_ops.append(struct.pack('<HH', 0x001A, s_idx[sheet_marker]))  # const-string v0, marker
+    sheet_ops.append(struct.pack('<H', 0x000E))                        # return-void
+    insns_sheet = b''.join(sheet_ops)
+    buf.extend(struct.pack('<HHHHII', 2, 0, 0, 0, 0, len(insns_sheet) // 2) + insns_sheet)
+
+    # 3 class_data_items, 1 method each
+    class_specs = [
+        (t_idx['Landroidx/car/app/utils/CommonUtils;'], 0, code_auto),
+        (t_idx['Lcom/waze/mobile/WazeMobileApplication;'], 1, code_oncreate),
+        (t_idx['Lcom/waze/main_screen/StartStateSheetKt;'], 2, code_sheet),
+    ]
+    for ci, (cls_type, meth_idx, code_off) in enumerate(class_specs):
+        cd_off = len(buf)
+        buf.extend(_uleb(0) + _uleb(0) + _uleb(1) + _uleb(0))
+        buf.extend(_uleb(meth_idx) + _uleb(0x0009) + _uleb(code_off))
+        struct.pack_into(
+            '<8I', buf, cls_off + 32 * ci,
+            cls_type, 0x0001, t_idx['Ljava/lang/Object;'], 0, 0, 0, cd_off, 0,
+        )
+
+    struct.pack_into(
+        '<8sI20s20I', buf, 0,
+        b'dex\n035\x00', 0, b'\x00' * 20,
+        len(buf), 0x70, 0x12345678, 0, 0, 0,
+        len(strings), str_off,
+        len(types), type_off,
+        len(protos), proto_off,
+        0, 0,
+        len(methods), meth_off,
+        len(class_specs), cls_off,
+        0, 0,
+    )
+
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('classes.dex', bytes(buf))
+
+
+def _sample_rsc_html(versions_payload):
+    """Wrap a versions list into multi-chunk Next.js RSC script tags like wazemod.io.vn."""
+    rsc_stream = '5c:["$","div",null,{"children":["$","$L7e",null,' + json.dumps(
+        {'versions': versions_payload}, ensure_ascii=False
+    ) + ']}]\n'
+    mid = len(rsc_stream) // 2
+    chunk1 = json.dumps(rsc_stream[:mid], ensure_ascii=False)
+    chunk2 = json.dumps(rsc_stream[mid:], ensure_ascii=False)
+    return (
+        '<!DOCTYPE html><html><body>'
+        f'<script>self.__next_f.push([1,{chunk1}])</script>'
+        f'<script>self.__next_f.push([1,{chunk2}])</script>'
+        '</body></html>'
+    )
+
+
+SAMPLE_VERSIONS = [
+    {
+        'id': 'ver_17_2',
+        'versionName': 'V17.2',
+        'slug': 'v17-2',
+        'title': 'Update Feature V17 Build 2',
+        'releaseDate': '2026-11-25T17:00:00.000Z',
+        'builds': [
+            {
+                'id': 'cmwxe05tw01o701nibe9ublh9',
+                'minAndroid': 10,
+                'buildName': 'Waze V17.2 · Android 10+ · AA · Dual',
+                'apkSizeBytes': 167847712,
+                'downloadUrl': 'https://media.chisadin.id.vn/Waze/V17.2/Release/WazeMod_CLONE.apk',
+                'sha256': 'cad5b81a0b514200c8642c930d48e225909c2d62f0d0b85ea77255c016d25c88',
+                'status': 'stable',
+                'channel': 'stable',
+                'installType': 'dual',
+                'newest': False,
+                'androidAuto': True,
+            },
+            {
+                'id': 'cmfuture14only00000000000',
+                'minAndroid': 14,
+                'buildName': 'Waze V17.2 · Android 14+ · AA',
+                'apkSizeBytes': 167000000,
+                'downloadUrl': 'https://media.chisadin.id.vn/Waze/V17.2/Release/Waze_14.apk',
+                'sha256': '1111111111111111111111111111111111111111111111111111111111111111',
+                'status': 'stable',
+                'channel': 'stable',
+                'installType': 'overwrite',
+                'newest': True,
+                'androidAuto': True,
+            },
+            {
+                'id': 'cmbeta9999999999999999999',
+                'minAndroid': 10,
+                'buildName': 'Waze V17.3 Beta · Android 10+ · AA',
+                'apkSizeBytes': 168000000,
+                'downloadUrl': 'https://media.chisadin.id.vn/Waze/V17.3/Beta/Waze_Beta.apk',
+                'sha256': '2222222222222222222222222222222222222222222222222222222222222222',
+                'status': 'beta',
+                'channel': 'beta',
+                'installType': 'overwrite',
+                'newest': True,
+                'androidAuto': True,
+            },
+            {
+                'id': 'cmwxe05ts01o601nin1n1mc5g',
+                'minAndroid': 10,
+                'buildName': 'Waze V17.2 · Android 10+ · AA',
+                'apkSizeBytes': 167847712,
+                'downloadUrl': 'https://media.chisadin.id.vn/Waze/V17.2/Release/Waze_Mod_10_release_20261126_165944.apk',
+                'sha256': 'd798c243b632fa7b1b3460f0c31380999cbfdd83e0e00d871b3460f0c3138099'[:64],
+                'status': 'stable',
+                'channel': 'stable',
+                'installType': 'overwrite',
+                'newest': True,
+                'androidAuto': True,
+            },
+        ],
+    },
+    {
+        'id': 'ver_17_0',
+        'versionName': 'V17',
+        'slug': 'v17',
+        'releaseDate': '2026-11-22T17:00:00.000Z',
+        'builds': [
+            {
+                'id': 'cmwqrghqe00l901l0d62nl01j',
+                'minAndroid': 8,
+                'buildName': 'Waze V17 · Android 8+ · AA',
+                'apkSizeBytes': 111000000,
+                'downloadUrl': 'https://media.chisadin.id.vn/Waze/V17/Release/Waze_8.apk',
+                'sha256': '3333333333333333333333333333333333333333333333333333333333333333',
+                'status': 'stable',
+                'channel': 'stable',
+                'installType': 'overwrite',
+                'newest': False,
+                'androidAuto': True,
+            },
+        ],
+    },
+]
+
+
+class WazeUpstreamParseAndSelectTest(unittest.TestCase):
+    def test_parse_wazemod_versions_extracts_split_rsc_chunks(self):
+        html = _sample_rsc_html(SAMPLE_VERSIONS)
+        versions = upstream.parse_wazemod_versions(html)
+        self.assertEqual([v['versionName'] for v in versions], ['V17.2', 'V17'])
+        self.assertEqual(len(versions[0]['builds']), 4)
+
+    def test_parse_wazemod_versions_falls_back_to_featured_block(self):
+        rsc = '5:[["$","$L32",null,{"featured":{"id":"cmabc123456789012345","versionName":"V18.0","buildName":"Waze V18.0 · Android 10+ · AA"}}]]'
+        html = f'<html><script>self.__next_f.push([1,{json.dumps(rsc)}])</script></html>'
+        versions = upstream.parse_wazemod_versions(html)
+        self.assertEqual(len(versions), 1)
+        self.assertEqual(versions[0]['versionName'], 'V18.0')
+        self.assertEqual(versions[0]['builds'][0]['id'], 'cmabc123456789012345')
+
+    def test_select_waze_build_filters_out_dual_beta_and_android_above_11(self):
+        chosen = upstream.select_waze_build(SAMPLE_VERSIONS, max_min_android=11)
+        self.assertEqual(chosen['build_id'], 'cmwxe05ts01o601nin1n1mc5g')
+        self.assertEqual(chosen['version_name'], 'V17.2')
+        self.assertEqual(chosen['release_tag'], 'waze-v17-2-cmwxe05ts0')
+        self.assertEqual(chosen['out_filename'], 'Waze_Mod_V17.2-jaecoo-patched.apk')
+        self.assertEqual(
+            chosen['download_url'],
+            'https://wazemod.io.vn/api/download/cmwxe05ts01o601nin1n1mc5g',
+        )
+        self.assertEqual(
+            chosen['fallback_url'],
+            'https://media.chisadin.id.vn/Waze/V17.2/Release/Waze_Mod_10_release_20261126_165944.apk',
+        )
+
+
+class LocalHttpUpstreamTest(unittest.TestCase):
+    def setUp(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('AndroidManifest.xml', b'manifest')
+        self.apk_bytes = buf.getvalue()
+        self.apk_sha256 = hashlib.sha256(self.apk_bytes).hexdigest()
+        page_html = _sample_rsc_html(SAMPLE_VERSIONS).encode('utf-8')
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == '/':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html; charset=utf-8')
+                    self.end_headers()
+                    self.wfile.write(page_html)
+                elif self.path == '/broken-primary.apk':
+                    self.send_response(502)
+                    self.end_headers()
+                elif self.path == '/good-mirror.apk':
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/vnd.android.package-archive')
+                    self.send_header('Content-Length', str(len(outer.apk_bytes)))
+                    self.end_headers()
+                    self.wfile.write(outer.apk_bytes)
+                elif self.path == '/html-challenge.apk':
+                    body = b'<html><body>Just a moment...</body></html>'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html')
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, fmt, *args):
+                pass
+
+        self.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_check_cli_writes_has_update_and_respects_known_id(self):
+        url = f'http://127.0.0.1:{self.port}/'
+        with tempfile.TemporaryDirectory() as tmp:
+            gh_out = os.path.join(tmp, 'gh_out.txt')
+            json_out = os.path.join(tmp, 'meta.json')
+            rc = upstream.main([
+                'check', '--app', 'waze', '--page-url', url,
+                '--known-id', 'old_build_id',
+                '--github-output', gh_out, '--json-out', json_out,
+            ])
+            self.assertEqual(rc, 0)
+            with open(json_out, encoding='utf-8') as f:
+                meta = json.load(f)
+            self.assertTrue(meta['has_update'])
+            self.assertEqual(meta['build_id'], 'cmwxe05ts01o601nin1n1mc5g')
+            with open(gh_out, encoding='utf-8') as f:
+                gh_text = f.read()
+            self.assertIn('has_update=true\n', gh_text)
+            self.assertIn('release_tag=waze-v17-2-cmwxe05ts0\n', gh_text)
+
+            # Same build_id already released -> has_update=false
+            rc2 = upstream.main([
+                'check', '--app', 'waze', '--page-url', url,
+                '--known-id', 'cmwxe05ts01o601nin1n1mc5g',
+                '--json-out', json_out,
+            ])
+            self.assertEqual(rc2, 0)
+            with open(json_out, encoding='utf-8') as f:
+                meta2 = json.load(f)
+            self.assertFalse(meta2['has_update'])
+
+    def test_download_cli_falls_back_to_mirror_and_verifies_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_apk = os.path.join(tmp, 'waze.apk')
+            rc = upstream.main([
+                'download',
+                '--url', f'http://127.0.0.1:{self.port}/broken-primary.apk',
+                '--fallback-url', f'http://127.0.0.1:{self.port}/good-mirror.apk',
+                '--sha256', self.apk_sha256,
+                '--size', str(len(self.apk_bytes)),
+                '--out', out_apk,
+            ])
+            self.assertEqual(rc, 0)
+            with open(out_apk, 'rb') as f:
+                self.assertEqual(f.read(), self.apk_bytes)
+
+    def test_download_cli_rejects_wrong_sha256_and_non_zip_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_apk = os.path.join(tmp, 'bad.apk')
+            rc_bad_hash = upstream.main([
+                'download',
+                '--url', f'http://127.0.0.1:{self.port}/good-mirror.apk',
+                '--sha256', '0' * 64,
+                '--out', out_apk,
+            ])
+            self.assertNotEqual(rc_bad_hash, 0)
+            self.assertFalse(os.path.exists(out_apk))
+            self.assertFalse(os.path.exists(out_apk + '.part'))
+
+            rc_html = upstream.main([
+                'download',
+                '--url', f'http://127.0.0.1:{self.port}/html-challenge.apk',
+                '--out', out_apk,
+            ])
+            self.assertNotEqual(rc_html, 0)
+            self.assertFalse(os.path.exists(out_apk))
+
+
+class VerifyWazeDexTest(unittest.TestCase):
+    def test_verify_waze_dex_passes_when_all_three_patches_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'waze-ok.apk')
+            _build_waze_test_apk(apk)
+            problems = upstream.verify_waze_dex(apk)
+            self.assertEqual(problems, [])
+
+    def test_verify_waze_dex_catches_each_missing_patch_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk_auto = os.path.join(tmp, 'bad-auto.apk')
+            _build_waze_test_apk(apk_auto, auto_return_zero=False)
+            p1 = upstream.verify_waze_dex(apk_auto)
+            self.assertTrue(any('isAutomotiveOS' in m for m in p1), p1)
+
+            apk_tags = os.path.join(tmp, 'bad-tags.apk')
+            _build_waze_test_apk(apk_tags, include_set_tags=False)
+            p2 = upstream.verify_waze_dex(apk_tags)
+            self.assertTrue(any('setTags' in m for m in p2), p2)
+
+            apk_sheet = os.path.join(tmp, 'bad-sheet.apk')
+            _build_waze_test_apk(apk_sheet, include_sheet_guard=False)
+            p3 = upstream.verify_waze_dex(apk_sheet)
+            self.assertTrue(any('StartStateSheet' in m for m in p3), p3)
+
+
+if __name__ == '__main__':
+    unittest.main()
