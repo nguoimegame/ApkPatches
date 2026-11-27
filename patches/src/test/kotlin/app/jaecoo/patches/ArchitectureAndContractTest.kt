@@ -129,6 +129,15 @@ class ArchitectureAndContractTest {
                 hiddenIds = listOf("validId", "bad\"id"),
             )
         }
+        assertFailsWith<IllegalArgumentException> {
+            clusterChromePatch(
+                name = "Smali injection attempt in tags",
+                compatibility = Constants.COMPATIBILITY_WAZE,
+                applicationClass = "Lcom/waze/mobile/WazeMobileApplication;",
+                hiddenIds = listOf("validId"),
+                hiddenTags = listOf("gw_map_overlay_layer", "bad\"tag"),
+            )
+        }
     }
 
     @Test

@@ -38,7 +38,9 @@ public final class ClusterChrome {
     static final String TAG = "ApkPatches";
 
     private static volatile boolean installed;
+    private static volatile boolean onSecondaryDisplay;
     private static volatile String[] idNames = new String[0];
+    private static volatile String[] tagNames = new String[0];
     private static final Set<String> loggedErrors = Collections.synchronizedSet(new HashSet<String>());
 
     private static final HideState.Access<View> VIEW_ACCESS = new HideState.Access<View>() {
@@ -71,19 +73,7 @@ public final class ClusterChrome {
     /** The view id names to hide, comma separated. Called right after install(), before any Activity resumes. */
     public static void setIds(String commaSeparated) {
         try {
-            if (commaSeparated == null || commaSeparated.isEmpty()) {
-                idNames = new String[0];
-            } else {
-                String[] raw = commaSeparated.split(",");
-                List<String> clean = new ArrayList<>(raw.length);
-                for (String item : raw) {
-                    String trimmed = item.trim();
-                    if (!trimmed.isEmpty()) {
-                        clean.add(trimmed);
-                    }
-                }
-                idNames = clean.toArray(new String[0]);
-            }
+            idNames = parseList(commaSeparated);
             for (WindowState state : windows.values()) {
                 state.ids = null;
             }
@@ -91,6 +81,39 @@ public final class ClusterChrome {
         } catch (Throwable t) {
             logOnce("setIds", t);
         }
+    }
+
+    /** String View tags to hide, comma separated. Used for views added in code without XML resource ids. */
+    public static void setTags(String commaSeparated) {
+        try {
+            tagNames = parseList(commaSeparated);
+            Log.i(TAG, "cluster chrome configured, " + tagNames.length + " tags");
+        } catch (Throwable t) {
+            logOnce("setTags", t);
+        }
+    }
+
+    private static String[] parseList(String commaSeparated) {
+        if (commaSeparated == null || commaSeparated.isEmpty()) {
+            return new String[0];
+        }
+        String[] raw = commaSeparated.split(",");
+        List<String> clean = new ArrayList<>(raw.length);
+        for (String item : raw) {
+            String trimmed = item.trim();
+            if (!trimmed.isEmpty()) {
+                clean.add(trimmed);
+            }
+        }
+        return clean.toArray(new String[0]);
+    }
+
+    /**
+     * True while the active Activity window is on a display other than {@link Display#DEFAULT_DISPLAY}.
+     * Used by Compose hooks (e.g. Waze's StartStateSheet) that cannot be hidden via a View id or tag.
+     */
+    public static boolean isOnSecondaryDisplay() {
+        return onSecondaryDisplay;
     }
 
     public static void install(Application app) {
@@ -138,6 +161,12 @@ public final class ClusterChrome {
 
         @Override
         public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+            try {
+                View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+                onSecondaryDisplay = displayId(activity, decor) != Display.DEFAULT_DISPLAY;
+            } catch (Throwable t) {
+                logOnce("create", t);
+            }
         }
 
         @Override
@@ -195,6 +224,7 @@ public final class ClusterChrome {
         }
         View decor = activity.getWindow().getDecorView();
         boolean secondary = displayId(activity, decor) != Display.DEFAULT_DISPLAY;
+        onSecondaryDisplay = secondary;
         if (!secondary) {
             state.hidden.restoreAll();
             return;
@@ -206,13 +236,13 @@ public final class ClusterChrome {
         if (state.ids == null) {
             state.ids = resolveIds(activity);
         }
-        collect(decor, state.ids, state.stack, state.matched);
+        collect(decor, state.ids, tagNames, state.stack, state.matched);
         state.hidden.apply(true, state.matched);
         state.matched.clear();
     }
 
     private static int displayId(Activity activity, View decor) {
-        Display display = decor.getDisplay();
+        Display display = decor != null ? decor.getDisplay() : null;
         if (display == null) {
             display = activity.getWindowManager().getDefaultDisplay();
         }
@@ -274,16 +304,28 @@ public final class ClusterChrome {
         return false;
     }
 
-    private static void collect(View root, int[] ids, List<View> stack, List<View> out) {
+    private static boolean containsTag(String[] tags, Object viewTag) {
+        if (tags.length == 0 || !(viewTag instanceof String)) {
+            return false;
+        }
+        for (String tag : tags) {
+            if (tag.equals(viewTag)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collect(View root, int[] ids, String[] tags, List<View> stack, List<View> out) {
         out.clear();
-        if (ids.length == 0) {
+        if (ids.length == 0 && tags.length == 0) {
             return;
         }
         stack.clear();
         stack.add(root);
         while (!stack.isEmpty()) {
             View v = stack.remove(stack.size() - 1);
-            if (containsId(ids, v.getId())) {
+            if (containsId(ids, v.getId()) || containsTag(tags, v.getTag())) {
                 out.add(v);
                 continue; // its children go with it
             }
@@ -314,6 +356,10 @@ public final class ClusterChrome {
         CharSequence desc = v.getContentDescription();
         if (desc != null && desc.length() > 0) {
             line.append(" desc=\"").append(desc).append('"');
+        }
+        Object tag = v.getTag();
+        if (tag instanceof String && !((String) tag).isEmpty()) {
+            line.append(" tag=\"").append(tag).append('"');
         }
         Log.i(TAG, line.toString());
         if (v instanceof ViewGroup) {

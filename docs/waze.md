@@ -3,13 +3,28 @@
 Hai bản vá trong `patches/.../waze/WazePatches.kt`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
-- **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ: `Speedometer`, `mainReportButtonContainer`,
-  `animReportButtonContainer`, `alerterFrame`, `alertsContainer`, `leftMenuButtonContainer`,
-  `rightMenuButtonContainer`, `imgEndNavButton`, `dragHandle`, và thanh rẽ hướng phía trên
-  (`navBarHovBar`, `laneGuidanceView`, `navBarContentContainer`; chủ xe yêu cầu 2026-11-26). Không ẩn thanh ETA.
-  Thanh rẽ (`com.waze.navbar.f`, layout `navbar`) không có id riêng: `NavBar` nằm trên thẻ `<merge>` nên
-  LayoutInflater bỏ qua, vì vậy ẩn ba khung con của nó. Thanh này do màn chính Compose tạo bằng code.
-  Thanh tìm kiếm chưa có id: dò trên xe (xem how-to-patch.md).
+- **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
+  - **Theo resource ID:** `Speedometer`, `mainReportButtonContainer`, `animReportButtonContainer`,
+    `alerterFrame`, `alertsContainer`, `alerter`, thanh rẽ hướng phía trên (`navBarHovBar`,
+    `laneGuidanceView`, `navBarContentContainer`; chủ xe yêu cầu 2026-11-26), và toàn bộ thanh thông tin
+    phía dưới (`mainContainer` — gốc của `eta_main_bar_layout` và `eta_control_panel_layout`,
+    `main_bar_content_container`, `minimizedEtaBarLayout`, `compactEtaBar`, `pillViewContainer`,
+    `leftMenuButtonContainer`, `rightMenuButtonContainer`, `imgEndNavButton`, `dragHandle`; chủ xe yêu
+    cầu 2026-11-27).
+    Thanh rẽ (`com.waze.navbar.f`, layout `navbar`) không có id riêng: `NavBar` nằm trên thẻ `<merge>` nên
+    LayoutInflater bỏ qua, vì vậy ẩn ba khung con của nó.
+  - **Theo View tag (`setTags`):** các lớp phủ WazeMod (`com.waze.gw.Gateway`) tạo bằng code không có
+    resource ID, gồm `gw_map_overlay_layer` (chứa biển giới hạn tốc độ `float_speedo`, thanh cảnh báo
+    dọc `upcoming_alert_rail`, `wazemod_custom_alert_banner`, `map_overspeed_vignette`,
+    `overspeed_mute_button`, `google_maps_nav_button`, `parking_sign`) cùng các tag dự phòng
+    `float_speedo`, `upcoming_alert_rail`, `wazemod_custom_alert_banner`.
+    Ẩn khung cha `gw_map_overlay_layer` giúp không bị nhấp nháy do `FloatSpeedo.tick` /
+    `UpcomingAlertRail.tick` tự đặt lại visibility trên view con.
+  - **Compose hook (`StartStateSheet`):** thanh tìm kiếm khi chưa dẫn đường ("Bạn muốn đi đâu?",
+    Nhà/Cơ quan, Gần đây, Thêm lựa chọn) nằm trong Composable `com.waze.main_screen.StartStateSheet`
+    bên trong `mainContentCompose` (không có View id riêng); bản vá chèn kiểm tra
+    `ClusterChrome.isOnSecondaryDisplay()` ở đầu hàm (trước `startRestartGroup`) để ẩn trên display
+    phụ và tự hiện lại khi về màn chính (chủ xe yêu cầu 2026-11-28).
 
 ## Chữ ký
 
