@@ -183,9 +183,9 @@ jobs:
           OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
         run: |
           set -euo pipefail
-          MPP_FILE=$(ls patches/build/libs/patches-*.mpp | grep -vE -- '-(javadoc|sources)\.mpp$' | head -n 1)
+          MPP_FILE=$(ls patches/build/libs/*.mpp | grep -vE -- '-(javadoc|sources)\.mpp$' | head -n 1)
           if [ -z "$MPP_FILE" ]; then
-            echo "::error::Không tìm thấy file patches-*.mpp sau khi chạy buildAndroid"
+            echo "::error::Không tìm thấy file .mpp trong patches/build/libs/ sau khi chạy buildAndroid"
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/out"
