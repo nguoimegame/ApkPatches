@@ -52,6 +52,24 @@ Cấu hình trong `Settings > Secrets and variables > Actions` của repo:
 - **Secret `MORPHE_PACKAGES_TOKEN` (khuyến nghị):** GitHub PAT (classic) có quyền `read:packages` để tải `morphe-patcher` từ `maven.pkg.github.com/MorpheApp/registry`.
 - **Tùy chọn nâng cao:** Secret `WAZE_KEYSTORE_PASS`, Variable `WAZE_KEYSTORE_ALIAS` (chỉ đặt nếu đổi sang JKS/PKCS12 riêng), và Variable `WAZE_EXPECT_CERT` (mặc định `ad0c2d82`).
 
+### App dựng sẵn (không vá)
+
+Workflow `.github/workflows/sync-store-apps.yml` chạy mỗi ngày (`07:45` giờ Việt Nam, hoặc bấm tay, có `dry_run` và lọc `apps`) bằng `tools/app_updates.py`. Nó không vá và không upload lên R2: `downloadUrl` trong `apps.json` là link tải gốc của nguồn.
+
+| id trong `apps.json` | Nguồn |
+|---|---|
+| `revanced-youtube` | `https://vanced.to/youtube-revanced` |
+| `revanced-youtube-music` | `https://vanced.to/revanced-youtube-music` |
+| `morphe-youtube` | `https://vanced.to/morphe-youtube` |
+| `morphe-youtube-music` | `https://vanced.to/morphe-youtube-music` |
+| `litube` | `https://github.com/HydeYYHH/Litube/releases` (bản latest, `app-release.apk`) |
+
+- vanced.to: lấy link `data-dl=primary` bản `arm64-v8a` (dự phòng là JSON-LD); link phải là asset GitHub Release của `vancedto/vanced.to`. Kích thước và SHA-256 lấy từ GitHub API.
+- Khi link hoặc phiên bản đổi, APK được tải một lần để kiểm SHA-256, `packageName` phải trùng entry trong `apps.json` và `minSdkVersion` ≤ 30. Chỉ sửa `version`, `downloadUrl`, `fileSize`, `sha256`; các trường khác giữ nguyên.
+- App lỗi thì bị bỏ qua (các app khác vẫn được cập nhật) và workflow mở/ghi thêm vào Issue `[Store Apps] …`. Id chưa có trong `apps.json` chỉ được báo `missing`, không tự thêm (cần viết mô tả, icon bằng tay).
+- Chạy thử tại máy (không ghi file): `python -I -X utf8 tools/app_updates.py --apps-json ../JaecooServer/server/src/data/apps.json --verify-download --dry-run`
+- Chỉ cần secret `JAECOOSERVER_TOKEN`.
+
 ## Test trên emulator
 
 Chuẩn test: hai AVD trong `~/.android/avd`. Chưa có emulator x86 nào chạy được cả 4 app.

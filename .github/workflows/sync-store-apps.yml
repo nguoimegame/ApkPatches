@@ -1,0 +1,137 @@
+name: Sync Store Apps
+
+# Kiểm tra hằng ngày bản mới của các app dựng sẵn (không vá lại) và cập nhật apps.json trên nhánh
+# beta của JaecooServer. downloadUrl giữ nguyên link tải gốc của nguồn (GitHub Releases), không
+# upload lên R2. Xem tools/app_updates.py.
+#   revanced-youtube, revanced-youtube-music, morphe-youtube, morphe-youtube-music  <- vanced.to
+#   litube                                                                         <- HydeYYHH/Litube
+
+on:
+  schedule:
+    # 00:45 UTC (07:45 giờ Việt Nam), sau Auto Patch WazeMod
+    - cron: '45 0 * * *'
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: 'Chỉ kiểm các app id này (cách nhau bởi dấu cách); để trống = tất cả'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Chỉ kiểm tra, không commit apps.json lên JaecooServer'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sync-store-apps
+  cancel-in-progress: false
+
+env:
+  JAECOOSERVER_REPO: 'nguoimegame/JaecooServer'
+  JAECOOSERVER_BRANCH: 'beta'
+
+jobs:
+  sync:
+    name: Check prebuilt apps & update apps.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Validate JaecooServer secret
+        env:
+          JAECOOSERVER_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: |
+          if [ -z "$JAECOOSERVER_TOKEN" ]; then
+            echo "::error::Thiếu GitHub Secret JAECOOSERVER_TOKEN (Contents: Read and write cho ${JAECOOSERVER_REPO})"
+            exit 1
+          fi
+
+      - name: Checkout JaecooServer (beta)
+        uses: actions/checkout@v5
+        with:
+          repository: nguoimegame/JaecooServer
+          ref: beta
+          token: ${{ secrets.JAECOOSERVER_TOKEN }}
+          lfs: false
+          path: jaecooserver
+
+      - name: Check sources and update apps.json
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -uo pipefail
+          APP_ARGS=()
+          for a in $APPS; do APP_ARGS+=(--app "$a"); done
+          python3 -I -X utf8 tools/app_updates.py \
+            --apps-json jaecooserver/server/src/data/apps.json \
+            --verify-download \
+            "${APP_ARGS[@]}" \
+            --json-out "$RUNNER_TEMP/store-apps.json" \
+            --summary-out "$RUNNER_TEMP/store-apps.md" \
+            --commit-message-out "$RUNNER_TEMP/commit-msg.txt"
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Cập nhật app dựng sẵn (apps.json, nhánh \`${JAECOOSERVER_BRANCH}\`)"
+            cat "$RUNNER_TEMP/store-apps.md" 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          # rc=3: có app lỗi nhưng các app khác vẫn được ghi; báo lỗi ở bước cuối.
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then exit "$rc"; fi
+
+      - name: Commit and push apps.json to JaecooServer (beta)
+        id: push
+        if: inputs.dry_run != true
+        run: |
+          set -euo pipefail
+          cd jaecooserver
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add server/src/data/apps.json
+          if git diff --cached --quiet; then
+            echo "server/src/data/apps.json already up to date."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -F "$RUNNER_TEMP/commit-msg.txt"
+          git pull --rebase --autostash origin "$JAECOOSERVER_BRANCH"
+          git push origin "HEAD:refs/heads/$JAECOOSERVER_BRANCH"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger JaecooServer site deploy
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: gh api "repos/${JAECOOSERVER_REPO}/dispatches" -f event_type=publish-apk
+
+      - name: Report failed apps via GitHub Issue
+        if: steps.check.outputs.rc == '3' || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="[Store Apps] Kiểm tra cập nhật app dựng sẵn thất bại"
+          EXISTING=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty' || true)
+          {
+            echo "Workflow **Sync Store Apps** gặp lỗi. Các app không lỗi vẫn được cập nhật."
+            echo
+            cat "$RUNNER_TEMP/store-apps.md" 2>/dev/null || echo "(không có bảng kết quả)"
+            echo
+            echo "- Log: ${RUN_URL}"
+            echo "- Lỗi \`APK package is ...\`: nguồn đổi bản dựng (khác tên gói), cần chọn lại nguồn trong \`tools/app_updates.py\`."
+          } > "$RUNNER_TEMP/issue.md"
+          if [ -z "$EXISTING" ]; then
+            gh issue create --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/issue.md" || true
+          else
+            gh issue comment "$EXISTING" --body-file "$RUNNER_TEMP/issue.md" || true
+          fi
+          exit 1

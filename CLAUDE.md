@@ -18,6 +18,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
 - `tools/`:
   - `patch_apk.py` (+ `test_patch_apk.py`): gói lệnh Morphe CLI cho APK đơn (Waze, Google Maps, Vietmap), bắt lỗi patch bị skip/SEVERE, hỗ trợ `--expect-cert` khóa SHA-256 chứng chỉ và ghi file nguyên tử.
   - `patch_bundle.py` (+ `test_patch_bundle.py`, `testdata/`): vá APK chính của XAPK bằng Morphe CLI mà vẫn giữ nguyên các split, hạ `minSdkVersion` các split khớp base, kiểm toàn vẹn resource ID và chứng chỉ (`--expect-cert`).
+  - `app_updates.py` (+ `test_app_updates.py`): kiểm bản mới của app dựng sẵn (ReVanced/Morphe YouTube & Music từ vanced.to, Litube từ GitHub) và cập nhật `apps.json` của JaecooServer, giữ link tải gốc; chạy bởi `.github/workflows/sync-store-apps.yml`.
   - `dex.py` (+ `test_dex.py`): đọc DEX / disassemble thuần Python không cần JDK hay apktool để dò string, caller và method khi app đổi phiên bản.
 - `docs/`: [design.md](docs/design.md), [how-to-patch.md](docs/how-to-patch.md), [waze.md](docs/waze.md), [vietmap.md](docs/vietmap.md), [googlemaps.md](docs/googlemaps.md), [chatgpt.md](docs/chatgpt.md).
 
