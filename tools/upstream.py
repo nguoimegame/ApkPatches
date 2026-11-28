@@ -338,10 +338,13 @@ def verify_waze_dex(apk_path):
     if not found_sheet:
         problems.append('missing StartStateSheet composable method')
     elif not any(
-        c.startswith('Lapp/jaecoo/extension/cluster/ClusterChrome;->isOnSecondaryDisplay()Z')
+        c.startswith('Lapp/jaecoo/extension/cluster/ClusterChrome;->isOnSecondaryDisplay(')
+        and c.endswith(')Z')
         for c in sheet_calls
     ):
-        problems.append('StartStateSheet missing guard call to ClusterChrome;->isOnSecondaryDisplay()Z')
+        problems.append(
+            'StartStateSheet missing guard call to ClusterChrome;->isOnSecondaryDisplay(...)Z'
+        )
 
     return problems
 
