@@ -93,7 +93,7 @@ private val wazeHideStartStateSheetPatch = patch {
         ).method.addInstructions(
             0,
             """
-                invoke-static {}, Lapp/jaecoo/extension/cluster/ClusterChrome;->isOnSecondaryDisplay()Z
+                invoke-static/range { p2 .. p2 }, Lapp/jaecoo/extension/cluster/ClusterChrome;->isOnSecondaryDisplay(Ljava/lang/Object;)Z
                 move-result v0
                 if-eqz v0, :show_start_state
                 return-void

@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -42,6 +43,16 @@ public final class ClusterChrome {
     private static volatile String[] idNames = new String[0];
     private static volatile String[] tagNames = new String[0];
     private static final Set<String> loggedErrors = Collections.synchronizedSet(new HashSet<String>());
+
+    /** Lazily resolved Compose runtime handles (reflection so this extension needs no Compose dep). */
+    private static volatile boolean composeInitAttempted;
+    private static volatile Object composeSecondaryState;
+    private static volatile Method composeStateGet;
+    private static volatile Method composeStateSet;
+    private static volatile Method composeConsume;
+    private static volatile Object composeLocalView;
+    private static volatile Object composeSnapshotCompanion;
+    private static volatile Method composeSendApply;
 
     private static final HideState.Access<View> VIEW_ACCESS = new HideState.Access<View>() {
         @Override
@@ -110,10 +121,107 @@ public final class ClusterChrome {
 
     /**
      * True while the active Activity window is on a display other than {@link Display#DEFAULT_DISPLAY}.
-     * Used by Compose hooks (e.g. Waze's StartStateSheet) that cannot be hidden via a View id or tag.
      */
     public static boolean isOnSecondaryDisplay() {
         return onSecondaryDisplay;
+    }
+
+    /**
+     * Compose-reactive check for hooks inside {@code @Composable} functions (e.g. Waze's
+     * {@code StartStateSheet}). Reads a Compose {@code MutableState<Boolean>} so the enclosing
+     * {@code RecomposeScope} automatically recomposes whenever the window moves between displays,
+     * and also inspects {@code LocalView.current.getDisplay()} so frame 1 is accurate even before
+     * {@code OnGlobalLayoutListener} runs.
+     */
+    public static boolean isOnSecondaryDisplay(Object composer) {
+        try {
+            ensureComposeBridge();
+            Object state = composeSecondaryState;
+            Method get = composeStateGet;
+            boolean stateVal = onSecondaryDisplay;
+            if (state != null && get != null) {
+                Object raw = get.invoke(state);
+                if (raw instanceof Boolean) {
+                    stateVal = (Boolean) raw;
+                }
+            }
+            if (composer != null && composeConsume != null && composeLocalView != null) {
+                Object viewObj = composeConsume.invoke(composer, composeLocalView);
+                if (viewObj instanceof View) {
+                    Display d = ((View) viewObj).getDisplay();
+                    if (d != null) {
+                        return d.getDisplayId() != Display.DEFAULT_DISPLAY;
+                    }
+                }
+            }
+            return stateVal;
+        } catch (Throwable t) {
+            logOnce("composeCheck", t);
+            return onSecondaryDisplay;
+        }
+    }
+
+    private static void setSecondaryDisplay(boolean secondary) {
+        if (onSecondaryDisplay == secondary) {
+            return;
+        }
+        onSecondaryDisplay = secondary;
+        Log.i(TAG, "secondary display=" + secondary);
+        try {
+            Object state = composeSecondaryState;
+            Method set = composeStateSet;
+            if (state != null && set != null) {
+                set.invoke(state, Boolean.valueOf(secondary));
+                if (composeSnapshotCompanion != null && composeSendApply != null) {
+                    composeSendApply.invoke(composeSnapshotCompanion);
+                }
+            }
+        } catch (Throwable t) {
+            logOnce("composeSet", t);
+        }
+    }
+
+    private static void ensureComposeBridge() {
+        if (composeInitAttempted) {
+            return;
+        }
+        composeInitAttempted = true;
+        try {
+            Class<?> snapshotStateKt = Class.forName("androidx.compose.runtime.SnapshotStateKt");
+            Class<?> policyClass = Class.forName("androidx.compose.runtime.SnapshotMutationPolicy");
+            Method mutableStateOf = snapshotStateKt.getMethod(
+                    "mutableStateOf$default", Object.class, policyClass, int.class, Object.class);
+            Object state = mutableStateOf.invoke(null, Boolean.valueOf(onSecondaryDisplay), null, 2, null);
+            Method get = Class.forName("androidx.compose.runtime.State").getMethod("getValue");
+            Method set = Class.forName("androidx.compose.runtime.MutableState").getMethod("setValue", Object.class);
+            composeStateGet = get;
+            composeStateSet = set;
+            composeSecondaryState = state;
+
+            try {
+                Class<?> locals = Class.forName("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt");
+                Object localView = locals.getMethod("getLocalView").invoke(null);
+                Class<?> compLocal = Class.forName("androidx.compose.runtime.CompositionLocal");
+                Method consume = Class.forName("androidx.compose.runtime.Composer").getMethod("consume", compLocal);
+                composeLocalView = localView;
+                composeConsume = consume;
+            } catch (Throwable t) {
+                logOnce("composeLocalView", t);
+            }
+
+            try {
+                Class<?> snapshotClass = Class.forName("androidx.compose.runtime.snapshots.Snapshot");
+                Object companion = snapshotClass.getField("Companion").get(null);
+                Method sendApply = companion.getClass().getMethod("sendApplyNotifications");
+                composeSnapshotCompanion = companion;
+                composeSendApply = sendApply;
+            } catch (Throwable ignored) {
+                // optional: Compose also flushes snapshots on the next frame
+            }
+            Log.i(TAG, "compose bridge ready");
+        } catch (Throwable t) {
+            logOnce("composeInit", t);
+        }
     }
 
     public static void install(Application app) {
@@ -163,7 +271,7 @@ public final class ClusterChrome {
         public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
             try {
                 View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
-                onSecondaryDisplay = displayId(activity, decor) != Display.DEFAULT_DISPLAY;
+                setSecondaryDisplay(displayId(activity, decor) != Display.DEFAULT_DISPLAY);
             } catch (Throwable t) {
                 logOnce("create", t);
             }
@@ -224,7 +332,7 @@ public final class ClusterChrome {
         }
         View decor = activity.getWindow().getDecorView();
         boolean secondary = displayId(activity, decor) != Display.DEFAULT_DISPLAY;
-        onSecondaryDisplay = secondary;
+        setSecondaryDisplay(secondary);
         if (!secondary) {
             state.hidden.restoreAll();
             return;
