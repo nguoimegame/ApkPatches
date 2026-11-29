@@ -28,7 +28,8 @@ import patch_bundle as pb  # noqa: E402
 
 
 def build_cli_command(java, cli, patches, keystore, out_apk, input_path, temp_dir,
-                      alias=None, password=None, enable=(), exclusive=False, force=False):
+                      alias=None, password=None, enable=(), exclusive=False, force=False,
+                      striplibs=None):
     """Assemble the Morphe CLI invocation without exposing secrets outside argv."""
     cmd = [java, '-jar', cli, 'patch']
     if force:
@@ -37,6 +38,8 @@ def build_cli_command(java, cli, patches, keystore, out_apk, input_path, temp_di
     cmd += ['--enable=' + name for name in enable]
     if exclusive:
         cmd.append('--exclusive')
+    if striplibs:
+        cmd.append('--striplibs=' + striplibs)
     cmd += ['--keystore=' + keystore]
     if alias:
         cmd.append('--keystore-entry-alias=' + alias)
@@ -54,6 +57,8 @@ def main(argv=None):
     ap.add_argument('--exclusive', action='store_true', help='disable patches not named via --enable')
     ap.add_argument('-f', '--force', action='store_true',
                     help='bypass target version string check while still requiring every patch to apply')
+    ap.add_argument('--striplibs', help='comma-separated ABIs to keep (e.g. arm64-v8a)')
+    ap.add_argument('--target-densities', help='comma-separated screen densities to keep via aapt2 optimize (e.g. hdpi)')
     ap.add_argument('--keystore', required=True)
     ap.add_argument('--alias', help='keystore entry alias (required for JKS/PKCS12; omit for Morphe BKS default)')
     ap.add_argument('--expect-cert', help='expected certificate SHA-256 hex prefix (guards in-place updates)')
@@ -89,19 +94,30 @@ def main(argv=None):
         os.makedirs(out_dir, exist_ok=True)
     out_tmp = args.out + '.tmp'
     try:
+        cli_input = args.input
+        if args.target_densities:
+            aapt2 = pb._exe(tools, 'aapt2')
+            opt_in = os.path.join(work, 'optimized-in.apk')
+            pb._run(
+                [aapt2, 'optimize', '--target-densities', args.target_densities, '-o', opt_in, args.input],
+                'aapt2 optimize',
+            )
+            cli_input = opt_in
+
         cmd = build_cli_command(
             java=java,
             cli=args.cli,
             patches=args.patches,
             keystore=args.keystore,
             out_apk=out_tmp,
-            input_path=args.input,
+            input_path=cli_input,
             temp_dir=os.path.join(work, 'cli-tmp'),
             alias=args.alias,
             password=password,
             enable=args.enable,
             exclusive=args.exclusive,
             force=args.force,
+            striplibs=args.striplibs,
         )
         log = pb._run(cmd, 'Morphe CLI')
         for line in log.splitlines():

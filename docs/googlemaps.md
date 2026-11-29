@@ -14,10 +14,14 @@ bản vá đó.
 python -I -X utf8 tools/patch_apk.py "D:/Jaecoo/apkpatches-work/gmaps-26.47/Google+Maps_26.47.01.1022347503_APKPure.apk" `
   --patches "D:/Jaecoo/patches-1.2.0.mpp" `
   --patches "patches/build/libs/patches-1.0.0.mpp" `
+  --target-densities hdpi `
+  --striplibs arm64-v8a `
   --keystore "D:/Jaecoo/gmaps-morphe.keystore" `
   --expect-cert 69c93cdd `
   --out "D:/Jaecoo/apkpatches-out/GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk"
 ```
+
+(Bỏ `--striplibs arm64-v8a` nếu cần cài test trên emulator `x86_64` như `otoAutomative`; bản trên xe chỉ cần `arm64-v8a` + `hdpi`, giảm dung lượng từ ~285 MB xuống ~153 MB.)
 
 Kiểm tra tĩnh sau khi vá:
 

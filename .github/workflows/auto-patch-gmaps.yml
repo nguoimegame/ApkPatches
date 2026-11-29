@@ -202,6 +202,8 @@ jobs:
             --cli "$CLI_JAR" \
             --patches "$GMAPS_MPP" \
             --patches "$MPP_FILE" \
+            --target-densities hdpi \
+            --striplibs arm64-v8a \
             --keystore "$RUNNER_TEMP/gmaps-morphe.keystore" \
             --expect-cert "$EXPECT_CERT" \
             "${EXTRA_ARGS[@]}" \
@@ -246,6 +248,7 @@ jobs:
             echo "- **Bản gốc APKPure:** \`$BUILD_NAME\` (ID \`$BUILD_ID\`)"
             echo "- **Gói & phiên bản:** \`$APK_PACKAGE\` \`$APK_VERSION_NAME\` (\`versionCode=$APK_VERSION_CODE\`, \`minSdkVersion=$MIN_SDK\`)"
             echo "- **Gói vá microG:** \`fangkampanat/gmaps-patches\` \`v${GMAPS_MICROG_PATCHES_VERSION}\`"
+            echo "- **Tối ưu dung lượng:** chỉ giữ \`arm64-v8a\` + \`hdpi\`"
             echo "- **File đầu ra:** \`$OUT_FILENAME\`"
             echo "- **SHA-256 APK gốc:** \`$UPSTREAM_SHA256\`"
             echo "- **SHA-256 APK đã vá:** \`$PATCHED_SHA256\`"
