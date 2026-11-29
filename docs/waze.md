@@ -1,6 +1,6 @@
 # Waze (WazeMod 5.24.5.0)
 
-Ba bản vá trong `patches/.../waze/`:
+Bốn bản vá trong `patches/.../waze/`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
@@ -44,6 +44,16 @@ Ba bản vá trong `patches/.../waze/`:
   - Clip ghi âm `voice_waze/`, `voice_short/` vẫn chỉ dùng khi giọng là tiếng Việt và đơn vị km/h. Giọng
     ghi âm (không phải TTS) của Waze không đọc được câu của mod ở bất kỳ ngôn ngữ nào.
 
+- **Waze voice clip language** (`WazeVoiceClipPatch.kt`): WazeMod phát clip ghi âm tiếng Việt (`voice_waze/`,
+  `voice_short/`: "tốc độ hiện tại là …", "sắp tới tốc độ …") trừ khi `I18n.voiceTag()` ra một mã khác `vi`. Lúc Waze
+  vừa mở, cấu hình giọng (`CONFIG_VALUE_VOICES_SELECTED_VOICE_ID`) chưa nạp nên `voiceTag()` là `null`, và câu tốc độ
+  đầu tiên luôn là tiếng Việt dù đã chọn giọng tiếng Anh (chủ xe báo 2026-11-30). Bản vá chèn vào worker hàng đợi giọng
+  (`Gateway$38.run`, tìm bằng chuỗi `built-in clips are Vietnamese, voice is `) ngay sau `voiceTag()`: nếu `null` thì
+  lấy `I18n.uiTag()` (ngôn ngữ app Waze, mod nhớ qua các lần mở). Giao diện Waze không phải tiếng Việt → bỏ clip, chuyển
+  sang câu TTS của gói ngôn ngữ (`core.current_speed_limit_0_kilometers_per`…). Giao diện tiếng Việt thì giữ clip như cũ.
+  Nhãn nhảy phải dùng `ExternalLabel` trỏ vào lệnh có sẵn: nhãn đặt cuối đoạn smali chèn giữa hàm bị Morphe 2.5.0 tính
+  theo vị trí trong đoạn (nhảy lùi về `0006`), chỉ đúng khi chèn ở chỉ số 0.
+
 ## Chữ ký
 
 Bản trên kho (`Waze_Mod_..-patched-morphe.apk`) ký `CN=Morphe`, SHA-256 `ad0c2d82…1ecc`. Vá bằng keystore
@@ -64,4 +74,8 @@ Workflow `.github/workflows/auto-patch-waze.yml` kết hợp `tools/upstream.py`
   ~4 giây sau khi mở (giới hạn đã biết của emulator), trước khi `WazeGW-I18n` chạy. **Chưa nghe thử giọng đọc**:
   cần thử trên xe với một giọng TTS không phải tiếng Việt (ví dụ tiếng Anh, Pháp), xem log `WazeGW-I18n` /
   `WazeGW-RoadTts` khi qua biển giới hạn tốc độ.
+- `Waze voice clip language` (2026-11-30): vá `Waze_Mod_10_release_20261126` thành công; đã xem bytecode
+  (`if-nez v3` sau `voiceTag()` nhảy tới đúng `if-eqz v3` có sẵn); cài trên `C5Automative` không lỗi verifier, rồi
+  `SIGILL` như cũ trước khi có tốc độ. **Chưa nghe thử**: trên xe với Waze tiếng Anh, mở app, câu tốc độ đầu tiên phải là
+  tiếng Anh (hoặc im nếu giọng là giọng ghi âm), log `WazeGW-I18n` `voice language -> …`.
 - **Chưa cài, chưa thử trên xe.** Cần thử: Waze lên bản đồ (hết trắng), chiếu lên đồng hồ thì các phần trong danh sách biến mất, về màn giữa thì hiện lại.
