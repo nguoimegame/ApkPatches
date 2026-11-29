@@ -2,12 +2,10 @@ package app.jaecoo.patches.waze
 
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_WAZE
 import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
-import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
-import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -18,6 +16,8 @@ internal const val WAZE_I18N_CLASS = "Lcom/waze/gw/I18n;"
 
 /** Log text WazeMod throws when it refuses its Vietnamese clips; marks the voice-queue worker. */
 internal const val WAZE_CLIP_GATE_STRING = "built-in clips are Vietnamese, voice is "
+
+private const val EXTENSION_CLASS = "Lapp/jaecoo/extension/waze/WazeVoiceLanguage;"
 
 private fun Instruction.callsI18n(name: String): Boolean {
     if (opcode != Opcode.INVOKE_STATIC && opcode != Opcode.INVOKE_STATIC_RANGE) return false
@@ -44,19 +44,21 @@ internal fun voiceTagResultIndex(instructions: List<Instruction>): Int {
 
 /**
  * WazeMod plays its built-in Vietnamese clips (`voice_waze/`, `voice_short/`) unless
- * `I18n.voiceTag()` names a language other than `vi`. Right after Waze starts the selected voice is
- * not known yet (`CONFIG_VALUE_VOICES_SELECTED_VOICE_ID` still empty), `voiceTag()` is null and the
- * first "current speed limit" line is Vietnamese even with an English voice. When the voice is
- * unknown this falls back to `I18n.uiTag()` (the Waze app language, remembered across launches).
+ * `I18n.voiceTag()` names a language other than `vi`. Right after Waze starts its config is not
+ * loaded, `voiceTag()` is null and the first "current speed limit" line was Vietnamese whatever
+ * voice was selected. When the voice is not known yet, `WazeVoiceLanguage.clipVoiceTag` reads the
+ * selected voice Waze saved in `waze_config.db`; a voice it cannot identify plays no Vietnamese clip.
  * See docs/waze.md.
  */
 @Suppress("unused")
 val wazeVoiceClipLanguagePatch = patch(
     name = "Waze voice clip language",
-    description = "Do not play WazeMod's Vietnamese voice clips at startup when Waze is not in Vietnamese.",
+    description = "Do not play WazeMod's Vietnamese voice clips at startup when the selected Waze voice is not Vietnamese.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_WAZE)
+
+    extendWith("extensions/waze.mpe")
 
     execute {
         val method = Fingerprint(
@@ -68,16 +70,12 @@ val wazeVoiceClipLanguagePatch = patch(
             ?: throw PatchException("Voice-queue worker has no code")
         val result = voiceTagResultIndex(instructions)
         val register = (instructions[result] as OneRegisterInstruction).registerA
-        // The label must name the existing next instruction: a label at the end of the snippet
-        // resolves to its offset inside the snippet, not inside the method.
-        method.addInstructionsWithLabels(
+        method.addInstructions(
             result + 1,
             """
-                if-nez v$register, :jaecoo_voice_known
-                invoke-static {}, $WAZE_I18N_CLASS->uiTag()Ljava/lang/String;
+                invoke-static/range { v$register .. v$register }, $EXTENSION_CLASS->clipVoiceTag(Ljava/lang/String;)Ljava/lang/String;
                 move-result-object v$register
             """.trimIndent(),
-            ExternalLabel("jaecoo_voice_known", method.getInstruction(result + 1)),
         )
     }
 }

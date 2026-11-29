@@ -44,15 +44,18 @@ Bốn bản vá trong `patches/.../waze/`:
   - Clip ghi âm `voice_waze/`, `voice_short/` vẫn chỉ dùng khi giọng là tiếng Việt và đơn vị km/h. Giọng
     ghi âm (không phải TTS) của Waze không đọc được câu của mod ở bất kỳ ngôn ngữ nào.
 
-- **Waze voice clip language** (`WazeVoiceClipPatch.kt`): WazeMod phát clip ghi âm tiếng Việt (`voice_waze/`,
-  `voice_short/`: "tốc độ hiện tại là …", "sắp tới tốc độ …") trừ khi `I18n.voiceTag()` ra một mã khác `vi`. Lúc Waze
-  vừa mở, cấu hình giọng (`CONFIG_VALUE_VOICES_SELECTED_VOICE_ID`) chưa nạp nên `voiceTag()` là `null`, và câu tốc độ
-  đầu tiên luôn là tiếng Việt dù đã chọn giọng tiếng Anh (chủ xe báo 2026-11-30). Bản vá chèn vào worker hàng đợi giọng
-  (`Gateway$38.run`, tìm bằng chuỗi `built-in clips are Vietnamese, voice is `) ngay sau `voiceTag()`: nếu `null` thì
-  lấy `I18n.uiTag()` (ngôn ngữ app Waze, mod nhớ qua các lần mở). Giao diện Waze không phải tiếng Việt → bỏ clip, chuyển
-  sang câu TTS của gói ngôn ngữ (`core.current_speed_limit_0_kilometers_per`…). Giao diện tiếng Việt thì giữ clip như cũ.
-  Nhãn nhảy phải dùng `ExternalLabel` trỏ vào lệnh có sẵn: nhãn đặt cuối đoạn smali chèn giữa hàm bị Morphe 2.5.0 tính
-  theo vị trí trong đoạn (nhảy lùi về `0006`), chỉ đúng khi chèn ở chỉ số 0.
+- **Waze voice clip language** (`WazeVoiceClipPatch.kt`, extension `extensions/waze`, lớp `WazeVoiceLanguage`):
+  WazeMod phát clip ghi âm tiếng Việt (`voice_waze/`, `voice_short/`: "tốc độ giới hạn hiện tại là …", "sắp tới tốc
+  độ …") trừ khi `I18n.voiceTag()` ra một mã khác `vi`. Lúc Waze vừa mở, cấu hình chưa nạp nên `voiceTag()` là `null`
+  và câu tốc độ đầu tiên luôn là tiếng Việt dù giọng đã chọn là tiếng Anh (chủ xe báo 2026-11-30).
+  - Bản vá chèn vào worker hàng đợi giọng (`Gateway$38.run`, tìm bằng chuỗi `built-in clips are Vietnamese, voice is `)
+    ngay sau `voiceTag()`: `WazeVoiceLanguage.clipVoiceTag(tag)`. Khi `tag` là `null`, extension đọc id giọng Waze đã lưu
+    trong `waze_config.db` (`config_values`: `user` / `Voices` / `Selected voice id`), đổi ra mã ngôn ngữ bằng chính hàm
+    của mod (`I18n.voiceCatalog()` từ `waze/tts/voices_was_tts.csv`, `I18nText.tagForVoiceLocale`, `tagForPromptName`).
+    Không xác định được thì trả `unknown`: không phát clip tiếng Việt, nhánh TTS của mod cũng im ("unknown voice
+    language"), giống cách mod xử lý câu TTS khi chưa biết giọng. Log `ApkPatches`: `voice not loaded yet, saved voice …`.
+  - Bản đầu (commit `ffdac4f`) lấy ngôn ngữ giao diện Waze (`I18n.uiTag()`) khi chưa biết giọng: sai khi giao diện tiếng
+    Việt mà giọng tiếng Anh (hai cài đặt riêng trong Waze), nên trên xe vẫn nghe tiếng Việt.
 
 ## Chữ ký
 
@@ -74,8 +77,13 @@ Workflow `.github/workflows/auto-patch-waze.yml` kết hợp `tools/upstream.py`
   ~4 giây sau khi mở (giới hạn đã biết của emulator), trước khi `WazeGW-I18n` chạy. **Chưa nghe thử giọng đọc**:
   cần thử trên xe với một giọng TTS không phải tiếng Việt (ví dụ tiếng Anh, Pháp), xem log `WazeGW-I18n` /
   `WazeGW-RoadTts` khi qua biển giới hạn tốc độ.
-- `Waze voice clip language` (2026-11-30): vá `Waze_Mod_10_release_20261126` thành công; đã xem bytecode
-  (`if-nez v3` sau `voiceTag()` nhảy tới đúng `if-eqz v3` có sẵn); cài trên `C5Automative` không lỗi verifier, rồi
-  `SIGILL` như cũ trước khi có tốc độ. **Chưa nghe thử**: trên xe với Waze tiếng Anh, mở app, câu tốc độ đầu tiên phải là
-  tiếng Anh (hoặc im nếu giọng là giọng ghi âm), log `WazeGW-I18n` `voice language -> …`.
+- `Waze voice clip language` (2026-11-30), tái hiện trên emulator `Pixel_8` (API 36, chạy được WazeMod arm64) bằng bản
+  test cục bộ (thêm `android:debuggable` và ép `onSpeedo` báo giới hạn 50 km/h, không commit), giao diện Waze tiếng Việt
+  (`cmd locale set-app-locales com.waze --locales vi-VN`), sửa `waze_config.db` qua `run-as`:
+  - chưa lưu giọng: bản `ffdac4f` phát clip `current_50` tiếng Việt (tái hiện lỗi); bản mới: `voice is unknown`, im.
+  - lưu giọng tiếng Anh (`local_nuance_8_mp3_Tom_Male`): đọc TTS "Current speed limit, 50 kilometers per hour";
+    `clipVoiceTag(null)` đọc DB ra `en`.
+  - lưu giọng `Vietnamese`: `voiceTag()` vẫn `null`, `clipVoiceTag` ra `vi`, vẫn phát clip tiếng Việt như cũ.
+  Emulator chưa đăng nhập được Waze ("Something went wrong" khi tạo tài khoản khách) nên không thử giọng TTS tải từ server.
+  **Cần thử trên xe**: mở Waze với giọng tiếng Anh, xem log `ApkPatches` và `WazeGW-I18n`.
 - **Chưa cài, chưa thử trên xe.** Cần thử: Waze lên bản đồ (hết trắng), chiếu lên đồng hồ thì các phần trong danh sách biến mất, về màn giữa thì hiện lại.

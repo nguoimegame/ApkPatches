@@ -8,7 +8,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
   - `shared/Constants.kt`: khai báo `Compatibility` (tên gói, `ApkFileType`, phiên bản đích) cho từng app.
   - `shared/cluster/ClusterChromePatch.kt`: bản vá dùng chung gắn `ClusterChrome` (`extensions/cluster.mpe`) vào `Application.onCreate` (hoặc cuối `<init>` khi không có `onCreate`).
   - `waze/WazePatches.kt`: `Waze automotive fix` (`CommonUtils.isAutomotiveOS` trả `false`) và `Waze cluster chrome`.
-  - `waze/WazeVoiceClipPatch.kt`: `Waze voice clip language` (khi `I18n.voiceTag()` chưa biết lúc mới mở, dùng `I18n.uiTag()` để không phát clip tiếng Việt cho người dùng Waze ngôn ngữ khác).
+  - `waze/WazeVoiceClipPatch.kt`: `Waze voice clip language` (khi `I18n.voiceTag()` chưa biết lúc mới mở, `WazeVoiceLanguage` trong `extensions/waze.mpe` đọc giọng đã lưu trong `waze_config.db`; không rõ giọng thì không phát clip tiếng Việt).
   - `waze/WazeLanguagesPatch.kt` (+ gói `patches/src/main/resources/app/jaecoo/patches/waze/i18n/*.json`): `Waze languages` (thêm gói ngôn ngữ `assets/i18n/<mã>.json` đầy đủ của WazeMod cho các ngôn ngữ JaecooApp hỗ trợ).
   - `googlemaps/GoogleMapsPatches.kt`: `Google Maps cluster chrome` (chạy trước bản vá microG cộng đồng đổi tên gói thành `app.morphe.android.apps.maps`).
   - `vietmap/VietmapPatches.kt`: `Vietmap navinfo` (chèn `VietmapTap.onCall` vào `MainActivity.onMethodCall`, gắn `extensions/vietmap.mpe`, thêm `com.example.jaecooapp` vào `<queries>`).
@@ -17,6 +17,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
   - `cluster/` (`ClusterChrome.java`, `HideState.java`): ẩn view khi cửa sổ nằm trên display khác `Display.DEFAULT_DISPLAY`, khôi phục trạng thái gốc khi về màn chính; log chế độ dò dưới tag `ApkPatches`.
   - `vietmap/` (`VietmapTap.java`, `VietmapManeuvers.java`, `NavInfoClient.java`): đọc `MethodCall` Flutter và gửi snapshot theo hợp đồng navinfo về `JaecooApp` (tag `JaecooTap`).
   - `chatgpt/` (`SafeVibrator.java`): hàm bọc null-safe cho `android.os.Vibrator`.
+  - `waze/` (`WazeVoiceLanguage.java`, `ClipVoice.java`): xác định ngôn ngữ giọng Waze lúc mới mở (đọc `waze_config.db`) để WazeMod không phát clip tiếng Việt cho giọng khác; log tag `ApkPatches`.
 - `tools/`:
   - `patch_apk.py` (+ `test_patch_apk.py`): gói lệnh Morphe CLI cho APK đơn (Waze, Google Maps, Vietmap), bắt lỗi patch bị skip/SEVERE, hỗ trợ `--expect-cert` khóa SHA-256 chứng chỉ và ghi file nguyên tử.
   - `patch_bundle.py` (+ `test_patch_bundle.py`, `testdata/`): vá APK chính của XAPK bằng Morphe CLI mà vẫn giữ nguyên các split, hạ `minSdkVersion` các split khớp base, kiểm toàn vẹn resource ID và chứng chỉ (`--expect-cert`).
@@ -35,7 +36,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
 3. **Giữ đồng bộ hợp đồng `navinfo`:**
    - Bản gốc của `NavInfoClient.java` nằm ở `../JaecooApp/tools/navinfo/NavInfoClient.java`. Bản sao tại `extensions/vietmap/src/main/java/com/example/jaecooapp/navinfo/client/NavInfoClient.java` phải giữ **giống hệt**. Khi sửa hợp đồng, đối chiếu `../JaecooApp/docs/navinfo-contract.md`.
 4. **Không làm crash app đích & không đổi giao diện màn giữa:**
-   - Mọi lỗi runtime trong extension (`ClusterChrome`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`) phải được bắt an toàn để không làm app crash.
+   - Mọi lỗi runtime trong extension (`ClusterChrome`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`, `WazeVoiceLanguage`) phải được bắt an toàn để không làm app crash.
    - `ClusterChrome` chỉ ẩn view trên display phụ (`displayId != Display.DEFAULT_DISPLAY`) và khôi phục đúng trạng thái app đặt lần cuối khi quay về màn chính.
 5. **Tương thích Android API 26 cho patch:**
    - Module `patches` chạy `checkAndroidApi` (AnimalSniffer + D8 desugar ở API 26). Không dùng API JDK không có trên Android 8+.
