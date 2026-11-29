@@ -38,6 +38,8 @@ Phương án đã cân nhắc:
 
 Lời gọi trong bản 1.2026.307 (đếm bằng `tools/dex.py`): `vibrate(VibrationEffect)` 10,
 `areAllPrimitivesSupported([I)` 3, `vibrate([JI)` 1 (trong `st81`, `y401`, `rmj0`).
+Bản 1.2026.328 (versionCode 2632815, thêm vào `targets` 2026-11-29): như trên, cộng
+`hasAmplitudeControl()` 1; mọi lời gọi đều có hàm bọc.
 `VibratorManager.getDefaultVibrator` (API 31, đã nằm sau kiểm tra phiên bản) không đụng.
 
 - Gặp một hàm `Vibrator` chưa có hàm bọc: bản vá dừng và báo tên hàm, để không bỏ sót.
