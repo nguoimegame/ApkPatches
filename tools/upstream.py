@@ -548,6 +548,81 @@ def _cmd_check(args):
     return 0
 
 
+def _fetch_github_release_tags(repo, token, prefix):
+    if not repo or not token:
+        return []
+    req = urllib.request.Request(
+        f'https://api.github.com/repos/{repo}/releases?per_page=100',
+        headers={
+            'Authorization': f'Bearer {token}',
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            releases = json.load(resp)
+    except Exception:
+        return []
+    return [
+        str(rel.get('tag_name') or '')
+        for rel in releases
+        if isinstance(rel, dict) and str(rel.get('tag_name') or '').startswith(prefix)
+    ]
+
+
+def _cmd_ci_check_chatgpt(args):
+    """Cross-platform check + download step for self-hosted Windows/Linux runners."""
+    repo = os.environ.get('GITHUB_REPOSITORY', '').strip()
+    token = os.environ.get('GH_TOKEN', '').strip()
+    force = os.environ.get('FORCE_REBUILD', '').strip().lower() == 'true' or args.force
+    runner_temp = os.environ.get('RUNNER_TEMP') or tempfile.gettempdir()
+    gh_output = os.environ.get('GITHUB_OUTPUT', '').strip() or args.github_output
+    gh_summary = os.environ.get('GITHUB_STEP_SUMMARY', '').strip()
+
+    known_tags = set(_fetch_github_release_tags(repo, token, 'chatgpt-'))
+    source_url = args.page_url or APKPURE_CHATGPT_DOWNLOAD_URL
+    loc = fetch_redirect_location(source_url)
+    meta = parse_apkpure_redirect(loc, package_name=CHATGPT_PACKAGE, source_url=source_url)
+    meta['has_update'] = bool(force or meta['release_tag'] not in known_tags)
+
+    upstream_sha = ''
+    upstream_artifact = ''
+    if meta['has_update']:
+        out_xapk = os.path.join(runner_temp, 'chatgpt-upstream.xapk')
+        upstream_sha, size, used_url = download_apk(
+            urls=[meta['download_url'], meta['fallback_url']],
+            out_path=out_xapk,
+            expected_size=meta['apk_size_bytes'],
+        )
+        upstream_artifact = f"chatgpt-upstream-{meta['version_slug']}-{meta['version_code']}"
+        print(f'downloaded {out_xapk}: {size} bytes, sha256 {upstream_sha} (from {used_url})')
+
+    meta['upstream_sha256'] = upstream_sha
+    meta['upstream_artifact'] = upstream_artifact
+
+    _write_json(os.path.join(runner_temp, 'chatgpt-upstream.json'), meta)
+    _write_github_output(gh_output, meta)
+    if gh_summary:
+        status = (
+            'Phát hiện bản cần build — đã tải XAPK gốc trên self-hosted runner và chuyển sang GitHub Actions để vá.'
+            if meta['has_update']
+            else 'Đã có bản vá tương ứng trên GitHub Releases — bỏ qua build.'
+        )
+        with open(gh_summary, 'a', encoding='utf-8', newline='\n') as f:
+            f.write('### Kiểm tra phiên bản ChatGPT (APKPure `com.openai.chatgpt`)\n')
+            f.write(
+                f"- **Bản mới nhất:** `{meta['version_name']}` "
+                f"(`versionCode={meta['version_code']}`, `{meta['build_name']}`)\n"
+            )
+            f.write(f"- **Build ID:** `{meta['build_id']}`\n")
+            f.write(f"- **Release tag đích:** `{meta['release_tag']}`\n")
+            f.write(f'- **Trạng thái:** {status}\n')
+
+    print(json.dumps(meta, ensure_ascii=False))
+    return 0
+
+
 def _cmd_download(args):
     try:
         sha, size, used_url = download_apk(
@@ -850,6 +925,11 @@ def main(argv=None):
     p_check.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_check.add_argument('--json-out', help='write metadata JSON to file')
 
+    p_ci_cg = sub.add_parser('ci-check-chatgpt', help='cross-platform check and download for ChatGPT CI')
+    p_ci_cg.add_argument('--page-url', default='')
+    p_ci_cg.add_argument('--force', action='store_true')
+    p_ci_cg.add_argument('--github-output', default='')
+
     p_dl = sub.add_parser('download', help='download and SHA-256-verify an upstream APK')
     p_dl.add_argument('--url', required=True, help='primary download URL')
     p_dl.add_argument('--fallback-url', default='', help='optional mirror/direct URL')
@@ -882,6 +962,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == 'check':
         return _cmd_check(args)
+    if args.cmd == 'ci-check-chatgpt':
+        return _cmd_ci_check_chatgpt(args)
     if args.cmd == 'download':
         return _cmd_download(args)
     if args.cmd == 'verify-waze':

@@ -44,9 +44,6 @@ jobs:
     name: Check & Download ChatGPT (APKPure on self-hosted)
     runs-on: self-hosted
     timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
     outputs:
       has_update: ${{ steps.upstream.outputs.has_update }}
       version_name: ${{ steps.upstream.outputs.version_name }}
@@ -58,113 +55,31 @@ jobs:
       apk_size_bytes: ${{ steps.upstream.outputs.apk_size_bytes }}
       release_tag: ${{ steps.upstream.outputs.release_tag }}
       out_filename: ${{ steps.upstream.outputs.out_filename }}
-      upstream_sha256: ${{ steps.download.outputs.upstream_sha256 }}
-      upstream_artifact: ${{ steps.download.outputs.upstream_artifact }}
+      upstream_sha256: ${{ steps.upstream.outputs.upstream_sha256 }}
+      upstream_artifact: ${{ steps.upstream.outputs.upstream_artifact }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Query published ChatGPT release tags & check APKPure
+      - name: Check APKPure & download XAPK (on self-hosted)
         id: upstream
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
-        run: |
-          set -euo pipefail
-          PYTHON=$(command -v python3 || command -v python)
-          KNOWN_ARGS=()
-          while IFS= read -r tag; do
-            tag="${tag%$'\r'}"
-            if [ -n "$tag" ]; then
-              KNOWN_ARGS+=(--known-tag "$tag")
-            fi
-          done < <("$PYTHON" -I -c "
-          import json, os, urllib.request
-          req = urllib.request.Request(
-              f'https://api.github.com/repos/{os.environ[\"GITHUB_REPOSITORY\"]}/releases?per_page=100',
-              headers={'Authorization': f'Bearer {os.environ[\"GH_TOKEN\"]}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'ApkPatches-CI'},
-          )
-          try:
-              with urllib.request.urlopen(req, timeout=30) as r:
-                  for rel in json.load(r):
-                      t = rel.get('tag_name') or ''
-                      if t.startswith('chatgpt-'):
-                          print(t)
-          except Exception:
-              pass
-          ")
-
-          if [ "$FORCE_REBUILD" = "true" ]; then
-            KNOWN_ARGS+=(--force)
-          fi
-
-          "$PYTHON" -I -X utf8 tools/upstream.py check \
-            --app chatgpt \
-            "${KNOWN_ARGS[@]}" \
-            --github-output "$GITHUB_OUTPUT" \
-            --json-out "$RUNNER_TEMP/chatgpt-upstream.json"
-
-      - name: Download upstream ChatGPT XAPK (on self-hosted)
-        id: download
-        if: steps.upstream.outputs.has_update == 'true'
-        env:
-          UPSTREAM_URL: ${{ steps.upstream.outputs.download_url }}
-          FALLBACK_URL: ${{ steps.upstream.outputs.fallback_url }}
-          UPSTREAM_SIZE: ${{ steps.upstream.outputs.apk_size_bytes }}
-          VERSION_SLUG: ${{ steps.upstream.outputs.version_slug }}
-          VERSION_CODE: ${{ steps.upstream.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          PYTHON=$(command -v python3 || command -v python)
-          "$PYTHON" -I -X utf8 tools/upstream.py download \
-            --url "$UPSTREAM_URL" \
-            --fallback-url "$FALLBACK_URL" \
-            --size "${UPSTREAM_SIZE:-0}" \
-            --out "$RUNNER_TEMP/chatgpt-upstream.xapk"
-          UPSTREAM_SHA=$("$PYTHON" -I -c "
-          import hashlib, sys
-          h = hashlib.sha256()
-          with open(sys.argv[1], 'rb') as f:
-              for c in iter(lambda: f.read(262144), b''):
-                  h.update(c)
-          print(h.hexdigest())
-          " "$RUNNER_TEMP/chatgpt-upstream.xapk")
-          echo "upstream_sha256=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
-          echo "upstream_artifact=chatgpt-upstream-${VERSION_SLUG}-${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+        run: python -I -X utf8 tools/upstream.py ci-check-chatgpt
 
       - name: Upload upstream XAPK artifact for GitHub-hosted build job
         if: steps.upstream.outputs.has_update == 'true'
         uses: actions/upload-artifact@v5
         with:
-          name: ${{ steps.download.outputs.upstream_artifact }}
+          name: ${{ steps.upstream.outputs.upstream_artifact }}
           path: ${{ runner.temp }}/chatgpt-upstream.xapk
           if-no-files-found: error
           retention-days: 1
 
       - name: Clean up downloaded XAPK on self-hosted runner
         if: always()
-        run: rm -f "$RUNNER_TEMP/chatgpt-upstream.xapk" "$RUNNER_TEMP/chatgpt-upstream.json"
-
-      - name: Write check summary
-        env:
-          HAS_UPDATE: ${{ steps.upstream.outputs.has_update }}
-          VERSION_NAME: ${{ steps.upstream.outputs.version_name }}
-          VERSION_CODE: ${{ steps.upstream.outputs.version_code }}
-          BUILD_NAME: ${{ steps.upstream.outputs.build_name }}
-          BUILD_ID: ${{ steps.upstream.outputs.build_id }}
-          RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
-        run: |
-          {
-            echo "### Kiểm tra phiên bản ChatGPT (APKPure \`com.openai.chatgpt\`)"
-            echo "- **Bản mới nhất:** \`$VERSION_NAME\` (\`versionCode=$VERSION_CODE\`, \`$BUILD_NAME\`)"
-            echo "- **Build ID:** \`$BUILD_ID\`"
-            echo "- **Release tag đích:** \`$RELEASE_TAG\`"
-            if [ "$HAS_UPDATE" = "true" ]; then
-              echo "- **Trạng thái:** Phát hiện bản cần build — đã tải XAPK gốc trên self-hosted runner và chuyển sang GitHub Actions để vá."
-            else
-              echo "- **Trạng thái:** Đã có bản vá tương ứng trên GitHub Releases — bỏ qua build."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: python -I -c "import os, pathlib; [p.unlink(missing_ok=True) for p in (pathlib.Path(os.environ['RUNNER_TEMP']) / 'chatgpt-upstream.xapk', pathlib.Path(os.environ['RUNNER_TEMP']) / 'chatgpt-upstream.json')]"
 
   patch-chatgpt:
     name: Build .mpp & Patch ChatGPT (${{ needs.check-upstream.outputs.version_name }})
