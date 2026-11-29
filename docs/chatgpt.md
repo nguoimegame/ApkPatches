@@ -5,8 +5,10 @@ Thiết kế ngắn, 2026-11-26, chủ xe đã duyệt. Đã làm xong cùng ng�
 ## Vì sao
 
 App ChatGPT bản APKPure không chạy được trên Jaecoo J7, vì hai lý do:
-- Xe không có motor rung. `getSystemService(Vibrator)` trả về null, app gọi thẳng
-  `areAllPrimitivesSupported`/`vibrate` lên null và crash.
+- Xe không có motor rung (`service check vibrator` → `not found`). Tùy firmware,
+  `getSystemService(Vibrator)` trả null, hoặc (J7 Android 11, đo 2026-11-29) trả một
+  `SystemVibrator` thật nhưng binder `IVibratorService` bên trong null: `hasVibrator()` trả `false`
+  nhưng `areAllPrimitivesSupported` ném `NullPointerException`. Cả hai cách app đều crash.
 - App đòi `minSdkVersion` 32, nhưng J7 chạy Android 11 (API 30).
 
 Hôm 14/11 đã vá tay bằng apktool (`D:/Jaecoo/ChatGPT_1.2026.307_novibrator.xapk`, thư mục
@@ -28,8 +30,9 @@ Phương án đã cân nhắc:
 2. **Bọc mọi lời gọi tới `android.os.Vibrator`** (chọn). Bản vá quét toàn bộ bytecode, đổi
    mỗi `invoke-virtual Landroid/os/Vibrator;->X(...)` thành `invoke-static` tới hàm cùng tên
    trong extension `SafeVibrator`, có thêm tham số đầu là `Vibrator`. Hàm bọc: nếu `vibrator`
-   null thì không làm gì (`vibrate`) hoặc trả `false` (`areAllPrimitivesSupported`, `hasVibrator`…),
-   ngược lại gọi hàm thật. Không cần biết tên lớp nào gọi.
+   null, hoặc hàm thật ném `RuntimeException` (hay trả mảng null), thì không làm gì (`vibrate`)
+   hoặc trả "không hỗ trợ" (`false`, `EFFECT_SUPPORT_NO`, mảng toàn `false`/0); lỗi đầu tiên được
+   log một lần dưới tag `ApkPatches`. Không cần biết tên lớp nào gọi.
 3. **Trả về một Vibrator giả khi hệ thống trả null.** `Vibrator` là lớp trừu tượng có hàm
    ẩn, khó giả cho đúng trên mọi API. Bỏ.
 
@@ -71,7 +74,7 @@ tên bị đổi như vậy, cả 16942 id giữ nguyên.
 ## Để cho người làm
 
 - Cách đặt minSdk trong Morphe (manifest hay cấu hình build) và cách CLI đọc keystore PKCS12.
-- Nhánh `Vibrator == null` của `SafeVibrator` được kiểm bằng test JVM (`./gradlew :extensions:chatgpt:test`); nhánh `Vibrator != null` và việc đổi bytecode được kiểm trên dex của APK vá: không còn `invoke-virtual` nào tới `Landroid/os/Vibrator;` ngoài trong `SafeVibrator` (cùng các lớp outline của D8).
+- Nhánh `Vibrator == null` và nhánh Vibrator ném lỗi (`android.os.BrokenVibrator` trong test) của `SafeVibrator` được kiểm bằng test JVM (`./gradlew :extensions:chatgpt:test`); nhánh `Vibrator != null` và việc đổi bytecode được kiểm trên dex của APK vá: không còn `invoke-virtual` nào tới `Landroid/os/Vibrator;` ngoài trong `SafeVibrator` (cùng các lớp outline của D8).
 
 ## Rủi ro
 
@@ -107,4 +110,7 @@ Bản vá: `ChatGPT no vibrator` (`patches/.../chatgpt/ChatGptPatches.kt`, hàm 
   tới `MainActivity`, không crash (màn báo lỗi mạng vì emulator không có internet). Trên Pixel_8
   `getSystemService(Vibrator)` không trả null, nên emulator không tái hiện được lỗi gốc; nhánh null
   chỉ có test JVM. `otoAutomative` (API 30) không có dịch ARM nên không cài được split arm64.
-- **Chưa thử trên xe.**
+- **Thử trên xe 2026-11-29: crash khi mở.** `FATAL EXCEPTION` NPE
+  `IVibratorService.arePrimitivesSupported` từ `SafeVibrator.areAllPrimitivesSupported`: Vibrator
+  không null nhưng dịch vụ vibrator không có. Đã sửa: mọi hàm bọc bắt `RuntimeException` (test
+  `brokenVibratorNeverThrows`, Vibrator giả ném lỗi). Cần vá lại xapk và thử lại trên xe.
