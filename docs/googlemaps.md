@@ -1,18 +1,43 @@
-# Google Maps (26.38.01.980791571, `app.morphe.android.apps.maps`)
+# Google Maps (26.38.01 / 26.47.01, `app.morphe.android.apps.maps`)
 
-Bản trên kho japp.cloud do chủ xe tự vá từ APK gốc APKPure (`Google+Maps_26.38.01.980791571_APKPure.apk`)
-bằng `D:/Jaecoo/patches-1.2.0.mpp` (một bản vá, "Google Maps for MicroG-RE-BYD": nối Maps với microG-RE-BYD,
-đổi tên gói thành `app.morphe.android.apps.maps`) và khóa `D:/Jaecoo/gmaps-morphe.keystore` (BKS, `CN=Morphe`,
-SHA-256 `69c93cdd…ccb28`). Repo này thêm bản vá **Google Maps cluster chrome** chạy cùng bản vá đó.
+Bản trên kho japp.cloud được vá từ APK gốc APKPure (`com.google.android.apps.maps`, ví dụ
+`Google+Maps_26.47.01.1022347503_APKPure.apk`) bằng gói cộng đồng
+[`fangkampanat/gmaps-patches` v1.2.0](https://github.com/fangkampanat/gmaps-patches/releases/tag/v1.2.0)
+(`patches-1.2.0.mpp`, SHA-256 `587c7efe…bcaa73`, bản vá "Google Maps for MicroG-RE-BYD": nối Maps với
+microG-RE-BYD, đổi tên gói thành `app.morphe.android.apps.maps`) và khóa `D:/Jaecoo/gmaps-morphe.keystore`
+(BKS, `CN=Morphe`, SHA-256 `69c93cdd…ccb28`). Repo này thêm bản vá **Google Maps cluster chrome** chạy cùng
+bản vá đó.
 
-## Vá
+## Vá thủ công (local)
 
+```powershell
+python -I -X utf8 tools/patch_apk.py "D:/Jaecoo/apkpatches-work/gmaps-26.47/Google+Maps_26.47.01.1022347503_APKPure.apk" `
+  --patches "D:/Jaecoo/patches-1.2.0.mpp" `
+  --patches "patches/build/libs/patches-1.0.0.mpp" `
+  --keystore "D:/Jaecoo/gmaps-morphe.keystore" `
+  --expect-cert 69c93cdd `
+  --out "D:/Jaecoo/apkpatches-out/GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk"
 ```
-java -jar morphe-desktop-2.3.0-all.jar patch \
-  --patches=D:/Jaecoo/patches-1.2.0.mpp --patches=patches/build/libs/patches-1.0.0.mpp \
-  --keystore=D:/Jaecoo/gmaps-morphe.keystore --out=D:/Jaecoo/apkpatches-out/maps.apk \
-  "D:/Jaecoo/Google+Maps_26.38.01.980791571_APKPure.apk"
+
+Kiểm tra tĩnh sau khi vá:
+
+```powershell
+python -I -X utf8 tools/upstream.py verify-gmaps "D:/Jaecoo/apkpatches-out/GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk" --expect-cert 69c93cdd
 ```
+
+Kiểm tra phiên bản mới nhất trên APKPure:
+
+```powershell
+python -I -X utf8 tools/upstream.py check --app gmaps
+```
+
+## Tự động hóa CI (`.github/workflows/auto-patch-gmaps.yml`)
+
+Workflow `Auto Patch Google Maps` chạy trên `ubuntu-latest` theo cơ chế `workflow_dispatch` (nhận tag staging
+release `upstream-gmaps-*` chứa APK gốc tải từ APKPure để tránh Cloudflare chặn IP GitHub Actions), tự tải &
+xác thực SHA-256 của `morphe-desktop-2.3.0-all.jar` và `patches-1.2.0.mpp`, vá bằng secret
+`GMAPS_KEYSTORE_BASE64`, kiểm tĩnh qua `tools/upstream.py verify-gmaps`, phát hành Pre-release trên GitHub,
+upload lên Cloudflare R2 và cập nhật `google-maps` trong `JaecooServer/server/src/data/apps.json` (nhánh `beta`).
 
 Ra APK cùng chữ ký và cùng tên gói với bản trên kho, cài đè được. Lớp `GoogleMapsApplication` không có
 `onCreate` riêng (lớp cha bị làm rối), nên bản vá chèn vào cuối constructor của nó.
@@ -27,10 +52,15 @@ Maps không bị làm rối). Id không có ở 26.38.01 thì extension bỏ qua
 có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiautomator dump --display <id>` hoặc
 `adb logcat -s ApkPatches` (dòng `dump`), rồi thêm id (đồng hồ tốc độ, nút báo cáo, nút micro, nút kết thúc…).
 
-## Trạng thái (2026-11-26)
+## Trạng thái (2026-11-30)
 
-- Kiểm tĩnh: hai bản vá áp dụng được, chữ ký và tên gói khớp bản trên kho, constructor có lời gọi đúng.
-- Emulator Pixel_8: bản vá chạy (log `cluster chrome installed`), và chế độ dò in cây view khi Maps lên display phụ.
-  Bản vá bị dừng ở hộp thoại microG "chưa được cho phép" nên chưa thấy màn bản đồ để kiểm việc ẩn thật.
-- **Việc ẩn chưa được kiểm trên app thật, chưa thử trên xe.**
+- **26.47.01.1022347503** (`versionCode=1068892692`, APKPure):
+  - **Kiểm tĩnh:** cả 4 bản vá (`Google Maps for MicroG-RE-BYD`, `Google Maps cluster chrome`, `Google Maps head unit manifest`, `Google Maps provider installer fix`) đều `Applied` không cần `--force`; gói `app.morphe.android.apps.maps`, `minSdkVersion=29`, không còn `sharedUserId`, `gwpAsanMode=0 (never)`, chữ ký khớp `69c93cdd…ccb28`, `GoogleMapsApplication.<init>` gọi `ClusterChrome.install` & `setIds`, 3/3 resource ID còn nguyên.
+  - **Emulator `otoAutomative` (Android 11 / API 30, có `app.revanced.android.gms`):**
+    - `Google Maps head unit manifest` (`gwpAsanMode="never"`, gỡ `sharedUserId`) khắc phục crash `SIGSEGV` trong `libandroid_runtime.so` trên Android 11.
+    - `Google Maps provider installer fix` bỏ qua bước kiểm tra chữ ký Google (`isGooglePlayServicesAvailable(ctx, 0)`) mà Maps 26.47+ mới thêm vào `ProviderInstaller.installIfNeeded(Context)`, giúp `ProviderInstaller` nạp `GmsCore_OpenSSL` từ MicroG thành công và tải đầy đủ bản đồ (map tiles) thay vì trắng màn.
+    - Cài sạch và mở `MapsActivity` tải đầy đủ bản đồ + đăng nhập MicroG với **0 lỗi Java (`AndroidRuntime:E`) và 0 crash native (`-b crash`)**.
+    - Test display phụ `1280x720/160` (`displayId=1`): `ClusterChrome` hoạt động (`cluster chrome installed`, `secondary display=true`), ẩn thành công thanh tìm kiếm (`search_omnibox_container`) và thanh tab dưới (`footer_container`).
+  - **Chưa thử thực tế trên xe.**
+- **26.38.01.980791571** (2026-11-26): Emulator Pixel_8 xác nhận bản vá chạy (log `cluster chrome installed`).
 - Lần đầu cài bản này không cần gỡ nếu dùng đúng `gmaps-morphe.keystore`.

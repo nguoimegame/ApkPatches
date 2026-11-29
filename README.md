@@ -8,7 +8,7 @@ của Morphe và không được Morphe bảo trợ.
 |---|---|---|
 | Waze (WazeMod 5.24.5.0) | `com.waze` | sửa trắng màn trên head unit; ẩn giao diện thừa khi chiếu lên đồng hồ |
 | VIETMAP LIVE 3.4.4 | `vn.vietmap.live` | gửi tốc độ giới hạn, cảnh báo, hướng rẽ sang JaecooApp (hợp đồng navinfo) |
-| Google Maps 26.38.01 | `app.morphe.android.apps.maps` | ẩn giao diện thừa khi chiếu lên đồng hồ (chạy cùng bộ vá GmsCore cộng đồng) |
+| Google Maps 26.38.01 / 26.47.01 | `app.morphe.android.apps.maps` | ẩn giao diện thừa khi chiếu lên đồng hồ; gỡ `sharedUserId` & tắt `gwpAsanMode` cho Android 11; sửa `ProviderInstaller` nạp `GmsCore_OpenSSL` từ MicroG để tải bản đồ (chạy cùng `patches-1.2.0.mpp`) |
 | ChatGPT 1.2026.307 | `com.openai.chatgpt` | không crash vì xe không có motor rung; cài được trên Android 11 (xapk giữ split, qua `tools/patch_bundle.py`) |
 
 Thiết kế: [docs/design.md](docs/design.md). Cách build, vá, tìm chỗ vá khi app đổi phiên bản:

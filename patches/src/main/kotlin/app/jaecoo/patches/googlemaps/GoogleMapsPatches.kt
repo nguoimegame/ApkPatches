@@ -2,6 +2,20 @@ package app.jaecoo.patches.googlemaps
 
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_GOOGLE_MAPS
 import app.jaecoo.patches.shared.cluster.clusterChromePatch
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.document
+import app.morphe.patcher.patch.patch
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import java.util.logging.Logger
+
+private val logger = Logger.getLogger("ApkPatches.GoogleMaps")
 
 /**
  * View ids to hide on the cluster, read with uiautomator from Google Maps 25.11.01 on display 2
@@ -13,6 +27,98 @@ private val MAPS_HIDDEN_IDS = listOf(
     "layers_fab_button",
     "footer_container",
 )
+
+/**
+ * Removes `android:sharedUserId` / `android:sharedUserMaxSdkVersion` (which conflict with any
+ * preinstalled stock Maps on Android <= 12) and sets `android:gwpAsanMode="never"` (GWP-ASan
+ * triggers SIGSEGV in libandroid_runtime Binder init on Android 11 head units and emulators).
+ */
+internal fun patchGoogleMapsManifest(manifest: Document) {
+    val root = manifest.documentElement
+    root.removeAttribute("android:sharedUserId")
+    root.removeAttribute("android:sharedUserMaxSdkVersion")
+    val application = root.getElementsByTagName("application").item(0) as? Element
+        ?: throw PatchException("No <application> in the decoded manifest")
+    application.setAttribute("android:gwpAsanMode", "never")
+}
+
+@Suppress("unused")
+val googleMapsHeadUnitManifestPatch = patch(
+    name = "Google Maps head unit manifest",
+    description = "Remove sharedUserId and disable GWP-ASan for Android 11 head units.",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
+
+    execute {
+        document("AndroidManifest.xml").use { manifest ->
+            patchGoogleMapsManifest(manifest)
+        }
+    }
+}
+
+/**
+ * Maps 26.47+ added an `isGooglePlayServicesAvailable(ctx, 0)` signature check inside
+ * `ProviderInstaller.installIfNeeded(Context)` right before `createPackageContext(gmsPkg, 3)`.
+ * With MicroG (`app.revanced.android.gms`), that check returns `SERVICE_INVALID` (9), causing
+ * `ProviderInstaller` to throw on every TLS socket and leaving map tiles permanently blank.
+ */
+@Suppress("unused")
+val googleMapsProviderInstallerPatch = patch(
+    name = "Google Maps provider installer fix",
+    description = "Allow ProviderInstaller to load TLS provider from MicroG without Google signature check.",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
+
+    execute {
+        val method = Fingerprint(
+            returnType = "V",
+            parameters = listOf("Landroid/content/Context;"),
+            strings = listOf(
+                "com.google.android.gms.providerinstaller.dynamite",
+                "com.google.android.gms.common.security.ProviderInstallerImpl",
+                "reportRequestStats2",
+            ),
+        ).method
+
+        val insns = method.implementation?.instructions?.toList()
+            ?: throw PatchException("ProviderInstaller.installIfNeeded has no implementation")
+
+        var patched = 0
+        for (i in 0 until insns.size - 2) {
+            val call = insns[i]
+            if (call.opcode != Opcode.INVOKE_STATIC && call.opcode != Opcode.INVOKE_STATIC_RANGE) continue
+            val ref = (call as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+            if (ref.returnType != "I" || ref.parameterTypes != listOf("Landroid/content/Context;", "I")) continue
+
+            val move = insns[i + 1]
+            val branch = insns[i + 2]
+            if (move.opcode != Opcode.MOVE_RESULT || branch.opcode != Opcode.IF_NEZ) continue
+
+            val moveReg = (move as OneRegisterInstruction).registerA
+            val branchReg = (branch as OneRegisterInstruction).registerA
+            if (moveReg != branchReg) continue
+
+            // Confirm createPackageContext(String, int) follows within the next few instructions.
+            val hasCreatePkgCtx = (i + 3 until minOf(insns.size, i + 8)).any { j ->
+                val refJ = (insns[j] as? ReferenceInstruction)?.reference as? MethodReference
+                refJ?.definingClass == "Landroid/content/Context;" && refJ.name == "createPackageContext"
+            }
+            if (!hasCreatePkgCtx) continue
+
+            method.replaceInstruction(i, "nop")
+            method.replaceInstruction(i + 1, "const/16 v$moveReg, 0")
+            patched++
+        }
+
+        if (patched > 0) {
+            logger.info("Bypassed $patched GMS availability check(s) in ${method.definingClass}->${method.name}")
+        } else {
+            logger.info("No pre-createPackageContext GMS check found in ${method.definingClass}->${method.name} (older Maps layout)")
+        }
+    }
+}
 
 @Suppress("unused")
 val googleMapsClusterChromePatch = clusterChromePatch(

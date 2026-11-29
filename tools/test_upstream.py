@@ -760,5 +760,204 @@ class ChatGptUpstreamTest(unittest.TestCase):
             self.assertEqual(rc, 0)
 
 
+def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
+    strings = sorted([
+        '<init>',
+        'Landroid/app/Application;',
+        'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+        'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;',
+        'Ljava/lang/Object;',
+        'Ljava/lang/String;',
+        'V',
+        'VL',
+        'install',
+        'setIds',
+    ])
+    s_idx = {s: i for i, s in enumerate(strings)}
+    types = [
+        'Landroid/app/Application;',
+        'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+        'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;',
+        'Ljava/lang/Object;',
+        'Ljava/lang/String;',
+        'V',
+    ]
+    t_idx = {t: i for i, t in enumerate(types)}
+
+    buf = bytearray(0x70)
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    p_app = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Landroid/app/Application;']))
+    align4()
+
+    p_str = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Ljava/lang/String;']))
+    align4()
+
+    str_off = len(buf)
+    buf.extend(b'\x00' * (4 * len(strings)))
+
+    type_off = len(buf)
+    for t in types:
+        buf.extend(struct.pack('<I', s_idx[t]))
+
+    proto_off = len(buf)
+    protos = [
+        (s_idx['V'], t_idx['V'], 0),        # 0: ()V
+        (s_idx['VL'], t_idx['V'], p_app),   # 1: (Landroid/app/Application;)V
+        (s_idx['VL'], t_idx['V'], p_str),   # 2: (Ljava/lang/String;)V
+    ]
+    for shorty, ret, params_off in protos:
+        buf.extend(struct.pack('<III', shorty, ret, params_off))
+
+    methods = [
+        # 0: ClusterChrome->install(Application)V
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 1, s_idx['install']),
+        # 1: ClusterChrome->setIds(String)V
+        (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 2, s_idx['setIds']),
+        # 2: GoogleMapsApplication-><init>()V
+        (t_idx['Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;'], 0, s_idx['<init>']),
+    ]
+    meth_off = len(buf)
+    for cls_i, proto_i, name_i in methods:
+        buf.extend(struct.pack('<HHI', cls_i, proto_i, name_i))
+
+    cls_off = len(buf)
+    buf.extend(b'\x00' * 32)
+
+    for i, s in enumerate(strings):
+        struct.pack_into('<I', buf, str_off + 4 * i, len(buf))
+        raw = s.encode('utf-8')
+        buf.extend(_uleb(len(s)) + raw + b'\x00')
+
+    align4()
+    code_ctor = len(buf)
+    insns = bytearray()
+    if include_install:
+        insns.extend(struct.pack('<HHH', 0x1071, 0, 0x0000))
+    if include_set_ids:
+        insns.extend(struct.pack('<HHH', 0x1071, 1, 0x0000))
+    insns.extend(struct.pack('<H', 0x000E))
+    buf.extend(struct.pack('<HHHHII', 1, 1, 1, 0, 0, len(insns) // 2) + insns)
+
+    cd_off = len(buf)
+    buf.extend(_uleb(0) + _uleb(0) + _uleb(1) + _uleb(0))
+    buf.extend(_uleb(2) + _uleb(0x10001) + _uleb(code_ctor))
+
+    struct.pack_into(
+        '<IIIIIIII',
+        buf,
+        cls_off,
+        t_idx['Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;'],
+        1,
+        t_idx['Ljava/lang/Object;'],
+        0,
+        0xFFFFFFFF,
+        0,
+        cd_off,
+        0,
+    )
+
+    file_size = len(buf)
+    buf[0:8] = b'dex\n035\x00'
+    struct.pack_into('<I', buf, 32, file_size)
+    struct.pack_into('<I', buf, 36, 0x70)
+    struct.pack_into('<I', buf, 40, 0x12345678)
+    struct.pack_into('<II', buf, 56, len(strings), str_off)
+    struct.pack_into('<II', buf, 64, len(types), type_off)
+    struct.pack_into('<II', buf, 72, len(protos), proto_off)
+    struct.pack_into('<II', buf, 88, len(methods), meth_off)
+    struct.pack_into('<II', buf, 96, 1, cls_off)
+
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('classes.dex', bytes(buf))
+
+
+class GoogleMapsUpstreamTest(unittest.TestCase):
+    SAMPLE_LOCATION = (
+        'https://data.winudf.com/APK/Y29tLmdvb2dsZS5hbmRyb2lkLmFwcHMubWFwc18xMDY4ODkyNjkyXzZlODRhYjcw'
+        '?_p=Y29tLmdvb2dsZS5hbmRyb2lkLmFwcHMubWFwcw%3D%3D&filename=Google+Maps_26.47.01.1022347503_APKPure.apk'
+        '&full_size=308899174&is_hot=true&package_name=com.google.android.apps.maps&source=web'
+    )
+
+    def test_parse_apkpure_redirect_gmaps(self):
+        meta = upstream.parse_apkpure_redirect(
+            self.SAMPLE_LOCATION,
+            package_name=upstream.GMAPS_UPSTREAM_PACKAGE,
+            source_url=upstream.APKPURE_GMAPS_DOWNLOAD_URL,
+            app='gmaps',
+        )
+        self.assertEqual(meta['app'], 'gmaps')
+        self.assertEqual(meta['package_name'], 'com.google.android.apps.maps')
+        self.assertEqual(meta['version_name'], '26.47.01.1022347503')
+        self.assertEqual(meta['version_code'], '1068892692')
+        self.assertEqual(meta['build_id'], '1068892692-6e84ab70')
+        self.assertEqual(meta['apk_size_bytes'], 308899174)
+        self.assertEqual(meta['release_tag'], 'gmaps-26.47.01.1022347503-1068892692')
+        self.assertEqual(meta['out_filename'], 'GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk')
+
+    def test_fetch_redirect_and_check_gmaps(self):
+        sample_loc = self.SAMPLE_LOCATION
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(302)
+                self.send_header('Location', sample_loc)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f'http://127.0.0.1:{srv.server_address[1]}/b/APK/com.google.android.apps.maps?version=latest'
+            with tempfile.TemporaryDirectory() as tmp:
+                out_json = os.path.join(tmp, 'meta.json')
+                rc = upstream.main([
+                    'check', '--app', 'gmaps',
+                    '--page-url', url,
+                    '--known-tag', 'gmaps-26.47.01.1022347503-1068892692',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta = json.load(f)
+                self.assertFalse(meta['has_update'])
+                self.assertEqual(meta['version_name'], '26.47.01.1022347503')
+
+                rc2 = upstream.main([
+                    'check', '--app', 'gmaps',
+                    '--page-url', url,
+                    '--known-tag', 'gmaps-26.38.01.980791571-1068700000',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc2, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta2 = json.load(f)
+                self.assertTrue(meta2['has_update'])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_verify_gmaps_dex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = os.path.join(tmp, 'good.apk')
+            _build_gmaps_test_apk(good, include_install=True, include_set_ids=True)
+            self.assertEqual(upstream.verify_gmaps_dex(good), [])
+            self.assertEqual(upstream.main(['verify-gmaps', good, '--dex-only']), 0)
+
+            bad = os.path.join(tmp, 'bad.apk')
+            _build_gmaps_test_apk(bad, include_install=True, include_set_ids=False)
+            problems = upstream.verify_gmaps_dex(bad)
+            self.assertTrue(any('setIds' in p for p in problems), problems)
+            self.assertEqual(upstream.main(['verify-gmaps', bad, '--dex-only']), 5)
+
+
 if __name__ == '__main__':
     unittest.main()

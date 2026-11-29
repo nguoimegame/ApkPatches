@@ -3,13 +3,16 @@
 Supports:
   - WazeMod (`--app waze`, https://wazemod.io.vn/#download)
   - ChatGPT (`--app chatgpt`, APKPure XAPK redirect endpoint)
+  - Google Maps (`--app gmaps`, APKPure APK redirect endpoint)
 
 Subcommands:
   python -I -X utf8 tools/upstream.py check --app waze [--known-id <id>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app chatgpt [--known-tag <tag>] [--github-output <file>]
+  python -I -X utf8 tools/upstream.py check --app gmaps [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py download --url <url> [--fallback-url <url>] --sha256 <hex> --out <apk>
   python -I -X utf8 tools/upstream.py verify-waze <patched.apk> [--expect-cert ad0c2d82]
   python -I -X utf8 tools/upstream.py verify-chatgpt <patched.xapk> [--expect-cert ad891c27]
+  python -I -X utf8 tools/upstream.py verify-gmaps <patched.apk> [--expect-cert 69c93cdd]
 """
 import argparse
 import base64
@@ -40,6 +43,16 @@ WAZEMOD_DOWNLOAD_API = 'https://wazemod.io.vn/api/download/'
 APKPURE_CHATGPT_DOWNLOAD_URL = 'https://d.apkpure.com/b/XAPK/com.openai.chatgpt?version=latest'
 CHATGPT_PACKAGE = 'com.openai.chatgpt'
 CHATGPT_EXPECTED_MIN_SDK = 30
+APKPURE_GMAPS_DOWNLOAD_URL = 'https://d.apkpure.com/b/APK/com.google.android.apps.maps?version=latest'
+GMAPS_UPSTREAM_PACKAGE = 'com.google.android.apps.maps'
+GMAPS_PATCHED_PACKAGE = 'app.morphe.android.apps.maps'
+GMAPS_EXPECTED_MIN_SDK = 30
+GMAPS_APPLICATION_CTOR = 'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;-><init>()V'
+GMAPS_EXPECTED_RESOURCE_IDS = (
+    'search_omnibox_container',
+    'layers_fab_button',
+    'footer_container',
+)
 VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
 SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'
 SAFE_VIBRATOR_CALL_PREFIX = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;->'
@@ -232,8 +245,13 @@ def _decode_apkpure_path_token(path):
         return ''
 
 
-def parse_apkpure_redirect(location_url, package_name=CHATGPT_PACKAGE, source_url=APKPURE_CHATGPT_DOWNLOAD_URL):
-    """Parse APKPure's 302 Location URL for ChatGPT into normalized upstream metadata."""
+def parse_apkpure_redirect(
+    location_url,
+    package_name=CHATGPT_PACKAGE,
+    source_url=APKPURE_CHATGPT_DOWNLOAD_URL,
+    app=None,
+):
+    """Parse APKPure's 302 Location URL (ChatGPT or Google Maps) into normalized upstream metadata."""
     parsed = urllib.parse.urlparse(location_url)
     qs = urllib.parse.parse_qs(parsed.query)
     pkg = (qs.get('package_name') or [''])[0].strip()
@@ -260,23 +278,35 @@ def parse_apkpure_redirect(location_url, package_name=CHATGPT_PACKAGE, source_ur
 
     build_id = f'{version_code}-{file_hash}' if (version_code and file_hash) else (version_code or ver_name)
     slug = _sanitize_slug(ver_name)
-    release_tag = f'chatgpt-{slug}-{version_code}' if version_code else f'chatgpt-{slug}'
     safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver_name)
+
+    app_id = app or ('gmaps' if package_name == GMAPS_UPSTREAM_PACKAGE else 'chatgpt')
+    if app_id == 'gmaps':
+        title = f'Google Maps {ver_name}'
+        release_tag = f'gmaps-{slug}-{version_code}' if version_code else f'gmaps-{slug}'
+        out_filename = f'GoogleMaps_{safe_ver}-jaecoo-patched.apk'
+        default_build_name = f'Google Maps {ver_name}'
+    else:
+        title = f'ChatGPT {ver_name}'
+        release_tag = f'chatgpt-{slug}-{version_code}' if version_code else f'chatgpt-{slug}'
+        out_filename = f'ChatGPT_{safe_ver}-jaecoo-patched.xapk'
+        default_build_name = f'ChatGPT {ver_name}'
+
     return {
-        'app': 'chatgpt',
+        'app': app_id,
         'package_name': package_name,
         'version_name': ver_name,
         'version_code': version_code,
         'version_slug': slug,
-        'title': f'ChatGPT {ver_name}',
+        'title': title,
         'build_id': build_id,
-        'build_name': filename or f'ChatGPT {ver_name}',
+        'build_name': filename or default_build_name,
         'apk_size_bytes': apk_size_bytes,
         'sha256': '',
         'download_url': location_url,
         'fallback_url': source_url,
         'release_tag': release_tag,
-        'out_filename': f'ChatGPT_{safe_ver}-jaecoo-patched.xapk',
+        'out_filename': out_filename,
     }
 
 
@@ -536,6 +566,37 @@ def verify_chatgpt_dex(apk_path):
     return problems, rewritten_calls
 
 
+def verify_gmaps_dex(apk_path):
+    """Inspect classes*.dex inside a patched Google Maps APK for ClusterChrome hooks."""
+    dex_names = []
+    found_ctor = False
+    ctor_calls = set()
+
+    with zipfile.ZipFile(apk_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not re.fullmatch(r'classes\d*\.dex', name):
+                continue
+            dex_names.append(name)
+            d = dex_mod.Dex(zf.read(name))
+            for _, code in dex_mod.find_method(d, GMAPS_APPLICATION_CTOR):
+                found_ctor = True
+                ctor_calls.update(_method_calls_in_code(d, code))
+
+    problems = []
+    if not dex_names:
+        return ['no classes*.dex found in APK']
+    if not found_ctor:
+        problems.append(f'missing method {GMAPS_APPLICATION_CTOR}')
+    else:
+        for req in (
+            'Lapp/jaecoo/extension/cluster/ClusterChrome;->install(',
+            'Lapp/jaecoo/extension/cluster/ClusterChrome;->setIds(',
+        ):
+            if not any(c.startswith(req) for c in ctor_calls):
+                problems.append(f'GoogleMapsApplication.<init> missing call to {req}')
+    return problems
+
+
 def _write_github_output(path, mapping):
     if not path:
         return
@@ -567,7 +628,11 @@ def _cmd_check(args):
     elif args.app == 'chatgpt':
         source_url = args.page_url or APKPURE_CHATGPT_DOWNLOAD_URL
         loc = fetch_redirect_location(source_url)
-        meta = parse_apkpure_redirect(loc, package_name=CHATGPT_PACKAGE, source_url=source_url)
+        meta = parse_apkpure_redirect(loc, package_name=CHATGPT_PACKAGE, source_url=source_url, app='chatgpt')
+    elif args.app == 'gmaps':
+        source_url = args.page_url or APKPURE_GMAPS_DOWNLOAD_URL
+        loc = fetch_redirect_location(source_url)
+        meta = parse_apkpure_redirect(loc, package_name=GMAPS_UPSTREAM_PACKAGE, source_url=source_url, app='gmaps')
     else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)
         return 2
@@ -881,6 +946,101 @@ def _cmd_verify_chatgpt(args):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _cmd_verify_gmaps(args):
+    if not os.path.isfile(args.apk):
+        print(f'Missing APK: {args.apk}', file=sys.stderr)
+        return 2
+    problems = verify_gmaps_dex(args.apk)
+    patched_sha = _file_sha256(args.apk)
+    patched_size = os.path.getsize(args.apk)
+    report = {
+        'apk': args.apk,
+        'patched_sha256': patched_sha,
+        'patched_size_bytes': patched_size,
+        'dex_ok': not problems,
+        'problems': list(problems),
+    }
+
+    if not args.dex_only:
+        tools, java = pb._build_tools(), pb._java()
+        aapt2 = pb._exe(tools, 'aapt2')
+        signer = os.path.join(tools, 'lib', 'apksigner.jar')
+        certs = pb._run([java, '-jar', signer, 'verify', '--print-certs', args.apk], 'apksigner verify')
+        digest_m = re.search(r'certificate SHA-256 digest: ([0-9a-f]+)', certs)
+        cert_sha = digest_m.group(1) if digest_m else ''
+        badging = pb._run([aapt2, 'dump', 'badging', args.apk], 'aapt2 badging')
+        pkg_m = re.search(
+            r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'",
+            badging,
+        )
+        pkg, ver_code, ver_name = pkg_m.groups() if pkg_m else ('', '', '')
+        if pkg != GMAPS_PATCHED_PACKAGE:
+            problems.append(f'unexpected package name {pkg!r} (expected {GMAPS_PATCHED_PACKAGE})')
+        if args.expect_cert and not pb.cert_matches(cert_sha, args.expect_cert):
+            problems.append(f'certificate SHA-256 {cert_sha} does not match expected prefix {args.expect_cert}')
+
+        apk_min_sdk = pb.read_min_sdk(pb._manifest_of(args.apk))
+        if apk_min_sdk is not None and apk_min_sdk > GMAPS_EXPECTED_MIN_SDK:
+            problems.append(
+                f'minSdkVersion is {apk_min_sdk} (expected <= {GMAPS_EXPECTED_MIN_SDK})'
+            )
+
+        manifest_tree = pb._run(
+            [aapt2, 'dump', 'xmltree', args.apk, '--file', 'AndroidManifest.xml'],
+            'aapt2 xmltree AndroidManifest.xml',
+        )
+        if 'android:sharedUserId(' in manifest_tree:
+            problems.append('AndroidManifest.xml still declares android:sharedUserId')
+        gwp_m = re.search(r'android:gwpAsanMode\([^)]+\)=(\d+)', manifest_tree)
+        if not gwp_m or gwp_m.group(1) != '0':
+            problems.append(
+                f'AndroidManifest.xml android:gwpAsanMode is {gwp_m.group(1) if gwp_m else "missing"} (expected 0/never)'
+            )
+
+        res_dump = pb._run([aapt2, 'dump', 'resources', args.apk], 'aapt2 dump resources')
+        present_ids = {
+            name.split('/', 1)[1]
+            for name in pb.parse_resource_dump(res_dump).values()
+            if name.startswith('id/')
+        }
+        missing_ids = [rid for rid in GMAPS_EXPECTED_RESOURCE_IDS if rid not in present_ids]
+        matched_count = len(GMAPS_EXPECTED_RESOURCE_IDS) - len(missing_ids)
+        if matched_count == 0:
+            problems.append('zero expected Google Maps cluster view IDs found in APK resources')
+
+        report.update({
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk,
+            'cert_sha256': cert_sha,
+            'matched_id_count': matched_count,
+            'total_expected_ids': len(GMAPS_EXPECTED_RESOURCE_IDS),
+            'missing_ids': ','.join(missing_ids),
+            'problems': problems,
+        })
+        _write_github_output(args.github_output, {
+            'patched_sha256': patched_sha,
+            'patched_size_bytes': patched_size,
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk if apk_min_sdk is not None else '',
+            'cert_sha256': cert_sha,
+            'matched_id_count': matched_count,
+            'total_expected_ids': len(GMAPS_EXPECTED_RESOURCE_IDS),
+            'missing_ids': ','.join(missing_ids),
+        })
+
+    _write_json(args.json_out, report)
+    if problems:
+        for p in problems:
+            print(f'VERIFY ERROR: {p}', file=sys.stderr)
+        return 5
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
 def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
     """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
     if size_bytes <= 0:
@@ -949,7 +1109,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p_check = sub.add_parser('check', help='check upstream page for a newer APK release')
-    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt'])
+    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps'])
     p_check.add_argument('--page-url', default='')
     p_check.add_argument('--channel', default='stable')
     p_check.add_argument('--max-min-android', type=int, default=HEAD_UNIT_ANDROID)
@@ -985,6 +1145,13 @@ def main(argv=None):
     p_vc.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vc.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vg = sub.add_parser('verify-gmaps', help='verify bytecode, package, resources, and signature of a patched Google Maps APK')
+    p_vg.add_argument('apk', help='patched Google Maps APK path')
+    p_vg.add_argument('--expect-cert', default='', help='expected signing certificate SHA-256 prefix')
+    p_vg.add_argument('--dex-only', action='store_true', help='skip aapt2/apksigner checks')
+    p_vg.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
+    p_vg.add_argument('--json-out', help='write verification report JSON to file')
+
     p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
     p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
     p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
@@ -1004,6 +1171,8 @@ def main(argv=None):
         return _cmd_verify_waze(args)
     if args.cmd == 'verify-chatgpt':
         return _cmd_verify_chatgpt(args)
+    if args.cmd == 'verify-gmaps':
+        return _cmd_verify_gmaps(args)
     if args.cmd == 'update-apps-json':
         return _cmd_update_apps_json(args)
     return 2
