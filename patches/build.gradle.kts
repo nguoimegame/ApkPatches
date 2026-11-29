@@ -30,6 +30,7 @@ val patchListGeneratorClasspath = configurations.create("patchListGeneratorClass
 
 dependencies {
     compileOnly(libs.gson)
+    testImplementation(libs.gson)
     patchListGeneratorClasspath(libs.gson)
 
     // Android API level 26 is the minimum API the patches are compiled for (see buildAndroid).

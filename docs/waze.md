@@ -1,6 +1,6 @@
 # Waze (WazeMod 5.24.5.0)
 
-Hai bản vá trong `patches/.../waze/WazePatches.kt`:
+Ba bản vá trong `patches/.../waze/`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
@@ -25,6 +25,24 @@ Hai bản vá trong `patches/.../waze/WazePatches.kt`:
     bên trong `mainContentCompose` (không có View id riêng); bản vá chèn kiểm tra
     `ClusterChrome.isOnSecondaryDisplay()` ở đầu hàm (trước `startRestartGroup`) để ẩn trên display
     phụ và tự hiện lại khi về màn chính (chủ xe yêu cầu 2026-11-28).
+- **Waze languages** (`WazeLanguagesPatch.kt`, gói tại `patches/src/main/resources/app/jaecoo/patches/waze/i18n/`):
+  thêm gói `assets/i18n/<mã>.json` đầy đủ cho các ngôn ngữ JaecooApp hỗ trợ mà WazeMod chưa có (`id`, `th`, `pt`,
+  `kk`, `zh`, `fr`, `ar`, `ru`, `es`; chủ xe yêu cầu 2026-11-29).
+  - WazeMod (`com.waze.gw.I18n`) đọc gói theo mã bất kỳ: `assets/i18n/<mã>.json` rồi `files/i18n/<mã>.json`
+    (gói người dùng nạp). Giao diện mod theo ngôn ngữ của app Waze (`uiTag` ← `wazeLocaleTag`); phần đọc theo
+    locale của giọng TTS đang chọn (`voiceTag`). `I18nText.tagFor`: `in`→`id`; `pt` không có quốc gia → `pt-BR`;
+    `zh-CN`/`pt-PT` rơi về `zh`/`pt` qua `packTagFor`. Bản gốc chỉ có `en`, `vi`, `ja`, `pt-BR`; ngôn ngữ khác thì
+    giao diện ra tiếng Anh còn phần đọc của mod im lặng (`I18n.ttsText` → "no <mã> translation").
+  - Mỗi gói đủ 1000 chuỗi của gói tiếng Anh. Mod bỏ một chuỗi nếu tập `{n}` hoặc danh sách `%d`/`%.1f`… (đúng thứ
+    tự, `I18nText.FORMAT_SPEC`) khác tiếng Anh, hoặc rỗng/dài quá 2000 ký tự; `WazeLanguagePacksTest` kiểm đúng các
+    luật đó với bản tiếng Anh của mod lưu ở `patches/src/test/resources/wazemod/en.json`. Khi WazeMod lên bản
+    có khóa mới, chép `en.json` mới vào đó để test chỉ ra khóa thiếu (khóa thiếu thì mod rơi về tiếng Anh).
+  - Bản dịch máy (2026-11-29, Antigravity `gemini-4-neon-high`, 14 câu đọc do Claude dịch), chưa có người bản ngữ
+    duyệt. Gói đã có sẵn trong APK thì bản vá không ghi đè.
+  - Còn viết cứng tiếng Việt: câu đọc `RoadRulesRepository.voiceText` ("Sắp đến {0}", "Sắp đến lối ra {0}") và
+    tên ngôn ngữ trong `ModSettingsActivity.languageName` (chỉ 4 ngôn ngữ gốc).
+  - Clip ghi âm `voice_waze/`, `voice_short/` vẫn chỉ dùng khi giọng là tiếng Việt và đơn vị km/h. Giọng
+    ghi âm (không phải TTS) của Waze không đọc được câu của mod ở bất kỳ ngôn ngữ nào.
 
 ## Chữ ký
 
@@ -40,4 +58,10 @@ Workflow `.github/workflows/auto-patch-waze.yml` kết hợp `tools/upstream.py`
 
 - Kiểm tĩnh trên APK vá (2026-11-25): hai bản vá áp dụng được; `isAutomotiveOS` = `const/4 v0,0; return v0`;
   `onCreate` gọi `ClusterChrome.install` rồi `setIds`; package `com.waze` 5.24.5.0.
+- `Waze languages` (2026-11-29, bản đầu chỉ có 14 câu đọc): vá WazeMod `Waze_Mod_10_release_20261126` (`com.waze` 1030751) bằng Morphe CLI
+  2.3.0 thành công; APK ra có thêm 9 file `assets/i18n/{ar,es,fr,id,kk,pt,ru,th,zh}.json`, các gói gốc không đổi.
+  Emulator `C5Automative`: cài được, log `cluster chrome installed`, rồi `SIGILL` trong `libndk_translation`
+  ~4 giây sau khi mở (giới hạn đã biết của emulator), trước khi `WazeGW-I18n` chạy. **Chưa nghe thử giọng đọc**:
+  cần thử trên xe với một giọng TTS không phải tiếng Việt (ví dụ tiếng Anh, Pháp), xem log `WazeGW-I18n` /
+  `WazeGW-RoadTts` khi qua biển giới hạn tốc độ.
 - **Chưa cài, chưa thử trên xe.** Cần thử: Waze lên bản đồ (hết trắng), chiếu lên đồng hồ thì các phần trong danh sách biến mất, về màn giữa thì hiện lại.

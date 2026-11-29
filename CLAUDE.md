@@ -8,6 +8,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
   - `shared/Constants.kt`: khai báo `Compatibility` (tên gói, `ApkFileType`, phiên bản đích) cho từng app.
   - `shared/cluster/ClusterChromePatch.kt`: bản vá dùng chung gắn `ClusterChrome` (`extensions/cluster.mpe`) vào `Application.onCreate` (hoặc cuối `<init>` khi không có `onCreate`).
   - `waze/WazePatches.kt`: `Waze automotive fix` (`CommonUtils.isAutomotiveOS` trả `false`) và `Waze cluster chrome`.
+  - `waze/WazeLanguagesPatch.kt` (+ gói `patches/src/main/resources/app/jaecoo/patches/waze/i18n/*.json`): `Waze languages` (thêm gói ngôn ngữ `assets/i18n/<mã>.json` đầy đủ của WazeMod cho các ngôn ngữ JaecooApp hỗ trợ).
   - `googlemaps/GoogleMapsPatches.kt`: `Google Maps cluster chrome` (chạy trước bản vá microG cộng đồng đổi tên gói thành `app.morphe.android.apps.maps`).
   - `vietmap/VietmapPatches.kt`: `Vietmap navinfo` (chèn `VietmapTap.onCall` vào `MainActivity.onMethodCall`, gắn `extensions/vietmap.mpe`, thêm `com.example.jaecooapp` vào `<queries>`).
   - `chatgpt/ChatGptPatches.kt` & `SafeVibratorCalls.kt`: `ChatGPT no vibrator` (rewrite `invoke-virtual(/range)` tới `android.os.Vibrator` sang `SafeVibrator` trong `extensions/chatgpt.mpe`) và `ChatGPT min SDK 30`.

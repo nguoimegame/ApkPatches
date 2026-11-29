@@ -9,6 +9,7 @@ import app.jaecoo.patches.shared.cluster.clusterChromePatch
 import app.jaecoo.patches.vietmap.vietmapNavInfoPatch
 import app.jaecoo.patches.waze.wazeAutomotiveFixPatch
 import app.jaecoo.patches.waze.wazeClusterChromePatch
+import app.jaecoo.patches.waze.wazeLanguagesPatch
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -145,12 +146,13 @@ class ArchitectureAndContractTest {
         val patches = listOf(
             wazeAutomotiveFixPatch,
             wazeClusterChromePatch,
+            wazeLanguagesPatch,
             googleMapsClusterChromePatch,
             vietmapNavInfoPatch,
             chatGptNoVibratorPatch,
             chatGptMinSdkPatch,
         )
-        assertEquals(6, patches.map { it.name }.distinct().size, "Patch names must be unique")
+        assertEquals(7, patches.map { it.name }.distinct().size, "Patch names must be unique")
         for (patch in patches) {
             assertTrue(!patch.name.isNullOrBlank(), "Patch name must not be blank")
             assertTrue(!patch.description.isNullOrBlank(), "Patch '${patch.name}' must have a description")
