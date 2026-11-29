@@ -1,16 +1,34 @@
 name: Auto Patch ChatGPT
 
 on:
-  schedule:
-    # Chạy tự động mỗi ngày lúc 00:30 UTC (07:30 sáng giờ Việt Nam, UTC+7)
-    - cron: '30 0 * * *'
   workflow_dispatch:
     inputs:
-      force_rebuild:
-        description: 'Build và vá lại ngay cả khi bản ChatGPT mới nhất đã có trên GitHub Releases'
+      upstream_release_tag:
+        description: 'Tag release tạm chứa file ChatGPT XAPK gốc do Antigravity upload'
+        required: true
+        type: string
+      version_name:
+        description: 'Phiên bản ChatGPT (ví dụ: 1.2026.328)'
+        required: true
+        type: string
+      version_code:
+        description: 'versionCode của ChatGPT (ví dụ: 2632815)'
+        required: true
+        type: string
+      build_id:
+        description: 'Build ID trên APKPure (ví dụ: 2632815-c0339eb4)'
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ''
+      build_name:
+        description: 'Tên file XAPK gốc trên APKPure'
+        required: false
+        type: string
+        default: ''
+      upstream_sha256:
+        description: 'SHA-256 (64 hex) của file XAPK gốc để đối chiếu toàn vẹn'
+        required: true
+        type: string
       publish_release:
         description: 'Đăng hoặc cập nhật Pre-release trên GitHub Releases kèm XAPK đã vá'
         required: false
@@ -23,7 +41,9 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
+  packages: read
+  issues: write
 
 concurrency:
   group: auto-patch-chatgpt
@@ -40,60 +60,37 @@ env:
   JAECOOSERVER_BRANCH: 'beta'
 
 jobs:
-  check-upstream:
-    name: Check & Download ChatGPT (APKPure on self-hosted)
-    runs-on: self-hosted
-    timeout-minutes: 15
-    outputs:
-      has_update: ${{ steps.upstream.outputs.has_update }}
-      version_name: ${{ steps.upstream.outputs.version_name }}
-      version_code: ${{ steps.upstream.outputs.version_code }}
-      version_slug: ${{ steps.upstream.outputs.version_slug }}
-      title: ${{ steps.upstream.outputs.title }}
-      build_id: ${{ steps.upstream.outputs.build_id }}
-      build_name: ${{ steps.upstream.outputs.build_name }}
-      apk_size_bytes: ${{ steps.upstream.outputs.apk_size_bytes }}
-      release_tag: ${{ steps.upstream.outputs.release_tag }}
-      out_filename: ${{ steps.upstream.outputs.out_filename }}
-      upstream_sha256: ${{ steps.upstream.outputs.upstream_sha256 }}
-      upstream_artifact: ${{ steps.upstream.outputs.upstream_artifact }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Check APKPure & download XAPK (on self-hosted)
-        id: upstream
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
-        run: python -I -X utf8 tools/upstream.py ci-check-chatgpt
-
-      - name: Upload upstream XAPK artifact for GitHub-hosted build job
-        if: steps.upstream.outputs.has_update == 'true'
-        uses: actions/upload-artifact@v5
-        with:
-          name: ${{ steps.upstream.outputs.upstream_artifact }}
-          path: ${{ runner.temp }}/chatgpt-upstream.xapk
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Clean up downloaded XAPK on self-hosted runner
-        if: always()
-        run: python -I -c "import os, pathlib; [p.unlink(missing_ok=True) for p in (pathlib.Path(os.environ['RUNNER_TEMP']) / 'chatgpt-upstream.xapk', pathlib.Path(os.environ['RUNNER_TEMP']) / 'chatgpt-upstream.json')]"
-
   patch-chatgpt:
-    name: Build .mpp & Patch ChatGPT (${{ needs.check-upstream.outputs.version_name }})
-    needs: check-upstream
-    if: needs.check-upstream.outputs.has_update == 'true'
+    name: Build .mpp & Patch ChatGPT (${{ inputs.version_name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
-      packages: read
-      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Normalize release metadata
+        id: meta
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          BUILD_ID: ${{ inputs.build_id }}
+          BUILD_NAME: ${{ inputs.build_name }}
+        run: |
+          set -euo pipefail
+          python3 -I -c "
+          import os, re
+          ver = os.environ['VERSION_NAME'].strip()
+          code = os.environ['VERSION_CODE'].strip()
+          bid = os.environ['BUILD_ID'].strip() or code or ver
+          bname = os.environ['BUILD_NAME'].strip() or f'ChatGPT_{ver}_APKPure.xapk'
+          slug = re.sub(r'[^a-z0-9._-]+', '-', ver.lower()).strip('-') or 'latest'
+          safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver)
+          tag = f'chatgpt-{slug}-{code}' if code else f'chatgpt-{slug}'
+          out_name = f'ChatGPT_{safe_ver}-jaecoo-patched.xapk'
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              for k, v in [('version_slug', slug), ('release_tag', tag), ('out_filename', out_name), ('build_id', bid), ('build_name', bname)]:
+                  f.write(f'{k}={v}\n')
+          "
 
       - name: Prepare signing keystore (Waze BKS)
         env:
@@ -106,6 +103,26 @@ jobs:
           fi
           install -m 600 /dev/null "$RUNNER_TEMP/waze.keystore"
           printf '%s' "$WAZE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/waze.keystore"
+
+      - name: Download & verify upstream ChatGPT XAPK from staging release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.upstream_release_tag }}
+          UPSTREAM_SHA256: ${{ inputs.upstream_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/upstream"
+          gh release download "$UPSTREAM_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.xapk" \
+            --dir "$RUNNER_TEMP/upstream"
+          XAPK_FILE=$(ls "$RUNNER_TEMP/upstream"/*.xapk | head -n 1)
+          if [ -z "$XAPK_FILE" ]; then
+            echo "::error::Không tìm thấy file .xapk trong staging release $UPSTREAM_TAG"
+            exit 1
+          fi
+          mv "$XAPK_FILE" "$RUNNER_TEMP/chatgpt-upstream.xapk"
+          echo "${UPSTREAM_SHA256}  ${RUNNER_TEMP}/chatgpt-upstream.xapk" | sha256sum -c -
 
       - name: Setup Java 21
         uses: actions/setup-java@v5
@@ -147,26 +164,13 @@ jobs:
           fi
           echo "${MORPHE_CLI_SHA256}  ${CLI_JAR}" | sha256sum -c -
 
-      - name: Download upstream ChatGPT XAPK from check-upstream artifact
-        uses: actions/download-artifact@v5
-        with:
-          name: ${{ needs.check-upstream.outputs.upstream_artifact }}
-          path: ${{ runner.temp }}
-
-      - name: Verify upstream XAPK integrity
-        env:
-          UPSTREAM_SHA256: ${{ needs.check-upstream.outputs.upstream_sha256 }}
-        run: |
-          set -euo pipefail
-          echo "${UPSTREAM_SHA256}  ${RUNNER_TEMP}/chatgpt-upstream.xapk" | sha256sum -c -
-
       - name: Patch ChatGPT XAPK (preserving splits)
         env:
           WAZE_KEYSTORE_PASS: ${{ secrets.WAZE_KEYSTORE_PASS }}
           WAZE_KEYSTORE_ALIAS: ${{ vars.WAZE_KEYSTORE_ALIAS }}
           KEYSTORE_ALIAS: ${{ vars.CHATGPT_KEYSTORE_ALIAS || env.DEFAULT_CHATGPT_KEYSTORE_ALIAS }}
           EXPECT_CERT: ${{ vars.CHATGPT_EXPECT_CERT || env.DEFAULT_CHATGPT_EXPECT_CERT }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
         run: |
           set -euo pipefail
           CLI_JAR="$HOME/.cache/morphe-cli/morphe-desktop-${MORPHE_CLI_VERSION}-all.jar"
@@ -205,7 +209,7 @@ jobs:
         id: verify
         env:
           EXPECT_CERT: ${{ vars.CHATGPT_EXPECT_CERT || env.DEFAULT_CHATGPT_EXPECT_CERT }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/out"
@@ -218,11 +222,11 @@ jobs:
 
       - name: Prepare release notes & job summary
         env:
-          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
-          BUILD_NAME: ${{ needs.check-upstream.outputs.build_name }}
-          BUILD_ID: ${{ needs.check-upstream.outputs.build_id }}
-          UPSTREAM_SHA256: ${{ needs.check-upstream.outputs.upstream_sha256 }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_NAME: ${{ steps.meta.outputs.build_name }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
+          UPSTREAM_SHA256: ${{ inputs.upstream_sha256 }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
           APK_PACKAGE: ${{ steps.verify.outputs.apk_package }}
           APK_VERSION_NAME: ${{ steps.verify.outputs.apk_version_name }}
           APK_VERSION_CODE: ${{ steps.verify.outputs.apk_version_code }}
@@ -256,21 +260,21 @@ jobs:
       - name: Upload patched XAPK workflow artifact
         uses: actions/upload-artifact@v5
         with:
-          name: chatgpt-patched-${{ needs.check-upstream.outputs.version_slug }}-${{ needs.check-upstream.outputs.version_code }}
+          name: chatgpt-patched-${{ steps.meta.outputs.version_slug }}-${{ inputs.version_code }}
           path: |
-            ${{ runner.temp }}/out/${{ needs.check-upstream.outputs.out_filename }}
-            ${{ runner.temp }}/out/${{ needs.check-upstream.outputs.out_filename }}.sha256
+            ${{ runner.temp }}/out/${{ steps.meta.outputs.out_filename }}
+            ${{ runner.temp }}/out/${{ steps.meta.outputs.out_filename }}.sha256
             ${{ runner.temp }}/out/verify-report.json
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish or update GitHub Pre-release
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_release == true
+        if: inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.check-upstream.outputs.release_tag }}
-          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/out"
@@ -288,7 +292,7 @@ jobs:
           fi
 
       - name: Validate Cloudflare R2 & JaecooServer secrets
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        if: inputs.publish_r2_and_store == true
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -305,11 +309,11 @@ jobs:
           fi
 
       - name: Upload patched XAPK to Cloudflare R2 (jaecoo-app)
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        if: inputs.publish_r2_and_store == true
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
         run: |
           set -euo pipefail
           npx --yes wrangler@4 r2 object put \
@@ -320,7 +324,7 @@ jobs:
           curl -fsI --retry 3 "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" | head -n 15
 
       - name: Checkout JaecooServer (beta)
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        if: inputs.publish_r2_and_store == true
         uses: actions/checkout@v5
         with:
           repository: nguoimegame/JaecooServer
@@ -330,10 +334,10 @@ jobs:
           path: jaecooserver
 
       - name: Update apps.json on JaecooServer (beta)
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        if: inputs.publish_r2_and_store == true
         env:
-          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
-          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          OUT_FILENAME: ${{ steps.meta.outputs.out_filename }}
           APK_VERSION_NAME: ${{ steps.verify.outputs.apk_version_name }}
           PATCHED_SHA256: ${{ steps.verify.outputs.patched_sha256 }}
           PATCHED_SIZE_BYTES: ${{ steps.verify.outputs.patched_size_bytes }}
@@ -360,27 +364,34 @@ jobs:
           fi
 
       - name: Trigger JaecooServer site deploy
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        if: inputs.publish_r2_and_store == true
         env:
           GH_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
         run: gh api "repos/${JAECOOSERVER_REPO}/dispatches" -f event_type=publish-apk
 
-      - name: Remove temporary keystore
+      - name: Clean up temporary staging release & keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/waze.keystore" "$RUNNER_TEMP/chatgpt.p12"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.upstream_release_tag }}
+        run: |
+          rm -f "$RUNNER_TEMP/waze.keystore" "$RUNNER_TEMP/chatgpt.p12" "$RUNNER_TEMP/chatgpt-upstream.xapk"
+          if [[ "$UPSTREAM_TAG" == upstream-chatgpt-* ]]; then
+            gh release delete "$UPSTREAM_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          fi
 
       - name: Report patch failure via GitHub Issue
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
-          BUILD_ID: ${{ needs.check-upstream.outputs.build_id }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           ISSUE_TITLE="[Auto-Patch] ChatGPT ${VERSION_NAME} (${BUILD_ID}) vá tự động thất bại"
           EXISTING=$(gh issue list --state open --search "\"[Auto-Patch] ChatGPT ${VERSION_NAME}\" in:title" --json number --jq '.[0].number // empty' || true)
-          BODY="Workflow tự động phát hiện **ChatGPT ${VERSION_NAME}** (build \`${BUILD_ID}\`) nhưng bước build hoặc vá XAPK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`, hoặc bổ sung hàm bọc mới trong \`SafeVibrator.java\` nếu ChatGPT gọi thêm API \`android.os.Vibrator\` chưa được hỗ trợ."
+          BODY="Workflow tự động nhận **ChatGPT ${VERSION_NAME}** (build \`${BUILD_ID}\`) nhưng bước build hoặc vá XAPK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`, hoặc bổ sung hàm bọc mới trong \`SafeVibrator.java\` nếu ChatGPT gọi thêm API \`android.os.Vibrator\` chưa được hỗ trợ."
           if [ -z "$EXISTING" ]; then
             gh issue create --title "$ISSUE_TITLE" --body "$(printf '%b' "$BODY")" || true
           fi
