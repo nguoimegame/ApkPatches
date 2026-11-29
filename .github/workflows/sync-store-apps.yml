@@ -3,6 +3,7 @@ name: Sync Store Apps
 # Kiểm tra hằng ngày bản mới của các app dựng sẵn (không vá lại) và cập nhật apps.json trên nhánh
 # beta của JaecooServer. downloadUrl giữ nguyên link tải gốc của nguồn (GitHub Releases), không
 # upload lên R2. Xem tools/app_updates.py.
+#   microg                                                                         <- MorpheApp/MicroG-RE
 #   revanced-youtube, revanced-youtube-music, morphe-youtube, morphe-youtube-music  <- vanced.to
 #   litube                                                                         <- HydeYYHH/Litube
 

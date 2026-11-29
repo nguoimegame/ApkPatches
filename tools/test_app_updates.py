@@ -181,6 +181,29 @@ class LocalHttpTest(unittest.TestCase):
              'browser_download_url': self.base + path}]}
         return self.base + path
 
+    def _publish_microg(self, tag, apk, names=None):
+        names = names if names is not None else [
+            f'microg-{tag}-icon-arm64-v8a.apk',
+            f'microg-{tag}-icon-armeabi-v7a.apk',
+            f'microg-{tag}-noicon-arm64-v8a.apk',
+            f'microg-{tag}.apk',
+        ]
+        assets = []
+        target_url = ''
+        for name in names:
+            path = f'/MorpheApp/MicroG-RE/releases/download/{tag}/{name}'
+            self.files[path] = apk
+            url = self.base + path
+            if name == f'microg-{tag}-icon-arm64-v8a.apk':
+                target_url = url
+            assets.append({
+                'name': name, 'size': len(apk),
+                'digest': 'sha256:' + hashlib.sha256(apk).hexdigest(),
+                'browser_download_url': url,
+            })
+        self.api['/api/repos/MorpheApp/MicroG-RE/releases/latest'] = {'tag_name': tag, 'assets': assets}
+        return target_url
+
     def _write_apps(self, apps):
         with open(self.apps_path, 'w', encoding='utf-8') as f:
             json.dump(apps, f, ensure_ascii=False, indent=2)
@@ -273,6 +296,37 @@ class LocalHttpTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(results['revanced-youtube-music']['status'], 'missing')
         self.assertEqual(len(self._read_apps()), 1)
+
+    def test_microg_selects_icon_arm64_v8a_asset(self):
+        apk = _apk('app.revanced.android.gms', '7.4.0', 21)
+        url = self._publish_microg('7.4.0', apk)
+        self._write_apps([
+            {'id': 'microg', 'name': 'MicroG', 'packageName': 'app.revanced.android.gms',
+             'version': '0.3.13.2.250932', 'downloadUrl': 'https://example.com/old.apk', 'fileSize': '100.7 MB'},
+        ])
+        rc, results, msg = self._main('--app', 'microg')
+        self.assertEqual(rc, 0, results)
+        self.assertEqual(results['microg']['status'], 'updated')
+        entry = self._read_apps()[0]
+        self.assertEqual((entry['version'], entry['downloadUrl'], entry['sha256']),
+                         ('7.4.0', url, hashlib.sha256(apk).hexdigest()))
+        self.assertEqual(msg, 'chore(apps): update microg 7.4.0')
+
+    def test_microg_fails_when_arm64_icon_missing_or_ambiguous(self):
+        apk = _apk('app.revanced.android.gms', '7.4.0', 21)
+        self._write_apps([
+            {'id': 'microg', 'packageName': 'app.revanced.android.gms', 'version': '0.3.13', 'downloadUrl': 'x'},
+        ])
+        self._publish_microg('7.4.0', apk, names=['microg-7.4.0-noicon-arm64-v8a.apk', 'microg-7.4.0.apk'])
+        rc, results, _ = self._main('--app', 'microg')
+        self.assertEqual(rc, 3)
+        self.assertIn('no asset matching', results['microg']['message'])
+
+        self._publish_microg('7.4.0', apk, names=[
+            'microg-7.4.0-icon-arm64-v8a.apk', 'microg-7.4.0-hw-icon-arm64-v8a.apk'])
+        rc, results, _ = self._main('--app', 'microg')
+        self.assertEqual(rc, 3)
+        self.assertIn('multiple assets matching', results['microg']['message'])
 
 
 if __name__ == '__main__':

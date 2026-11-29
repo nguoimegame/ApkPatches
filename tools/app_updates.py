@@ -4,6 +4,7 @@ These apps are not patched by ApkPatches: the store links straight to the source
 URL. The script only refreshes `version`, `downloadUrl`, `fileSize` and `sha256` of each entry.
 
 Sources:
+  microg                  https://github.com/MorpheApp/MicroG-RE/releases (latest, *-icon-arm64-v8a.apk)
   revanced-youtube        https://vanced.to/youtube-revanced
   revanced-youtube-music  https://vanced.to/revanced-youtube-music
   morphe-youtube          https://vanced.to/morphe-youtube
@@ -48,6 +49,8 @@ VANCED_REPO = 'vancedto/vanced.to'
 
 # apps.json id -> source
 SOURCES = {
+    'microg': {'kind': 'github', 'repo': 'MorpheApp/MicroG-RE',
+               'asset_re': r'^microg-.+-icon-arm64-v8a\.apk$'},
     'revanced-youtube': {'kind': 'vanced', 'slug': 'youtube-revanced'},
     'revanced-youtube-music': {'kind': 'vanced', 'slug': 'revanced-youtube-music'},
     'morphe-youtube': {'kind': 'vanced', 'slug': 'morphe-youtube'},
@@ -247,15 +250,25 @@ def _version_from_name(name):
     return m.group(1) if m else ''
 
 
-def resolve_github(repo, asset_name, github_web=GITHUB_WEB, github_api=GITHUB_API):
+def resolve_github(repo, asset_name=None, asset_re=None, github_web=GITHUB_WEB, github_api=GITHUB_API):
     release = fetch_json(f'{github_api.rstrip("/")}/repos/{repo}/releases/latest')
     tag = str(release.get('tag_name') or '').strip()
     if not tag:
         raise SourceError(f'{repo} latest release has no tag')
     assets = [a for a in release.get('assets', []) if str(a.get('name', '')).endswith('.apk')]
-    asset = next((a for a in assets if a.get('name') == asset_name), None)
-    if asset is None:
-        raise SourceError(f'{repo} {tag} has no {asset_name} (APKs: {[a.get("name") for a in assets]})')
+    if asset_re:
+        matches = [a for a in assets if re.fullmatch(asset_re, str(a.get('name') or ''))]
+        if not matches:
+            raise SourceError(
+                f'{repo} {tag} has no asset matching {asset_re} (APKs: {[a.get("name") for a in assets]})')
+        if len(matches) > 1:
+            raise SourceError(
+                f'{repo} {tag} has multiple assets matching {asset_re}: {[a.get("name") for a in matches]}')
+        asset = matches[0]
+    else:
+        asset = next((a for a in assets if a.get('name') == asset_name), None)
+        if asset is None:
+            raise SourceError(f'{repo} {tag} has no {asset_name} (APKs: {[a.get("name") for a in assets]})')
     size, sha = _asset_info(asset)
     url = asset.get('browser_download_url', '')
     split_release_url(url, github_web, repo)
@@ -267,7 +280,7 @@ def resolve(app_id, opts):
     src = SOURCES[app_id]
     if src['kind'] == 'vanced':
         return resolve_vanced(src['slug'], opts.vanced_base, opts.github_web, opts.github_api)
-    return resolve_github(src['repo'], src['asset'], opts.github_web, opts.github_api)
+    return resolve_github(src['repo'], src.get('asset'), src.get('asset_re'), opts.github_web, opts.github_api)
 
 
 # ---------------------------------------------------------------- apps.json
