@@ -18,6 +18,8 @@ import json
 import os
 import re
 import shutil
+import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -300,6 +302,32 @@ def fetch_text(url, timeout=30, retries=3):
     raise RuntimeError(f'Failed to fetch {url}: {last_err}')
 
 
+def _download_with_curl(url, part_path, ua, timeout):
+    curl = shutil.which('curl.exe') or shutil.which('curl')
+    if not curl:
+        raise RuntimeError('curl not found')
+    cmd = [
+        curl, '-fsSL', '--retry', '3', '--connect-timeout', '30',
+        '--max-time', str(timeout), '-A', ua, '-o', part_path, url,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f'curl exited {res.returncode}: {(res.stderr or res.stdout).strip()}')
+    digest = hashlib.sha256()
+    total = 0
+    magic = b''
+    with open(part_path, 'rb') as f:
+        while True:
+            chunk = f.read(256 * 1024)
+            if not chunk:
+                break
+            if len(magic) < 4:
+                magic += chunk[:4 - len(magic)]
+            digest.update(chunk)
+            total += len(chunk)
+    return digest.hexdigest(), total, magic
+
+
 def download_apk(urls, out_path, expected_sha256=None, expected_size=None, timeout=180):
     """Download an APK from the first working URL, verifying ZIP magic, size, and SHA-256 atomically."""
     clean_urls = list(dict.fromkeys(u for u in urls if u))
@@ -320,27 +348,33 @@ def download_apk(urls, out_path, expected_sha256=None, expected_size=None, timeo
             host = (urllib.parse.urlparse(url).hostname or '').lower()
             ua = APKPURE_USER_AGENT if (host.endswith('apkpure.com') or host.endswith('winudf.com')) else USER_AGENT
             req = urllib.request.Request(url, headers={'User-Agent': ua})
-            digest = hashlib.sha256()
-            total = 0
-            magic = b''
-            with urllib.request.urlopen(req, timeout=timeout) as resp, open(part_path, 'wb') as out_f:
-                while True:
-                    chunk = resp.read(256 * 1024)
-                    if not chunk:
-                        break
-                    if len(magic) < 4:
-                        magic += chunk[:4 - len(magic)]
-                        if len(magic) == 4 and magic != b'PK\x03\x04':
-                            raise RuntimeError(f'response is not a ZIP/APK archive (magic={magic!r})')
-                    digest.update(chunk)
-                    out_f.write(chunk)
-                    total += len(chunk)
+            try:
+                digest = hashlib.sha256()
+                total = 0
+                magic = b''
+                with urllib.request.urlopen(req, timeout=timeout) as resp, open(part_path, 'wb') as out_f:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        if len(magic) < 4:
+                            magic += chunk[:4 - len(magic)]
+                            if len(magic) == 4 and magic != b'PK\x03\x04':
+                                raise RuntimeError(f'response is not a ZIP/APK archive (magic={magic!r})')
+                        digest.update(chunk)
+                        out_f.write(chunk)
+                        total += len(chunk)
+                actual_sha = digest.hexdigest()
+            except urllib.error.URLError as e:
+                if isinstance(getattr(e, 'reason', None), ssl.SSLCertVerificationError):
+                    actual_sha, total, magic = _download_with_curl(url, part_path, ua, timeout)
+                else:
+                    raise
 
             if total < 4 or magic != b'PK\x03\x04':
-                raise RuntimeError(f'downloaded payload too small ({total} bytes)')
+                raise RuntimeError(f'downloaded payload is not a ZIP/APK archive (size={total}, magic={magic!r})')
             if expected_size and expected_size > 0 and total != expected_size:
                 raise RuntimeError(f'size mismatch: got {total} bytes, expected {expected_size}')
-            actual_sha = digest.hexdigest()
             if norm_sha and actual_sha != norm_sha:
                 raise RuntimeError(f'SHA-256 mismatch: got {actual_sha}, expected {norm_sha}')
 
