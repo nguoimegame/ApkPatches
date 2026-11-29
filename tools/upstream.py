@@ -1,21 +1,28 @@
 """Check upstream APK sources, download verified APKs, and verify patched bytecode in CI.
 
-Currently supports WazeMod (`--app waze`, https://wazemod.io.vn/#download) with an extensible
-provider layout so Vietmap, Google Maps, or ChatGPT sources can be added under `check`.
+Supports:
+  - WazeMod (`--app waze`, https://wazemod.io.vn/#download)
+  - ChatGPT (`--app chatgpt`, APKPure XAPK redirect endpoint)
 
 Subcommands:
   python -I -X utf8 tools/upstream.py check --app waze [--known-id <id>] [--github-output <file>]
+  python -I -X utf8 tools/upstream.py check --app chatgpt [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py download --url <url> [--fallback-url <url>] --sha256 <hex> --out <apk>
   python -I -X utf8 tools/upstream.py verify-waze <patched.apk> [--expect-cert ad0c2d82]
+  python -I -X utf8 tools/upstream.py verify-chatgpt <patched.xapk> [--expect-cert ad891c27]
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -28,8 +35,16 @@ import patch_bundle as pb  # noqa: E402
 
 WAZEMOD_PAGE_URL = 'https://wazemod.io.vn/'
 WAZEMOD_DOWNLOAD_API = 'https://wazemod.io.vn/api/download/'
+APKPURE_CHATGPT_DOWNLOAD_URL = 'https://d.apkpure.com/b/XAPK/com.openai.chatgpt?version=latest'
+CHATGPT_PACKAGE = 'com.openai.chatgpt'
+CHATGPT_EXPECTED_MIN_SDK = 30
+VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
+SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'
+SAFE_VIBRATOR_CALL_PREFIX = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;->'
+EXTENSION_CLASS_PREFIX = 'Lapp/jaecoo/extension/'
 HEAD_UNIT_ANDROID = 11  # Jaecoo J7/J5 head units run Android 11 (API 30)
 USER_AGENT = 'Mozilla/5.0 (compatible; ApkPatches-CI/1.0; +https://github.com/nguoimegame/ApkPatches)'
+APKPURE_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 START_STATE_SHEET_PREFIX = 'com.waze.main_screen.StartStateSheet (StartStateSheet.kt:'
 
 WAZE_EXPECTED_RESOURCE_IDS = (
@@ -168,6 +183,101 @@ def select_waze_build(versions, max_min_android=HEAD_UNIT_ANDROID, channel='stab
     raise ValueError(f'No compatible WazeMod build found (channel={channel}, max_min_android={max_min_android})')
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch_redirect_location(url, timeout=30, retries=3, user_agent=APKPURE_USER_AGENT):
+    """Issue a non-following request and return the HTTP 3xx Location header."""
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    last_err = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, method='HEAD', headers={
+            'User-Agent': user_agent,
+            'Accept': '*/*',
+        })
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                loc = resp.headers.get('Location')
+                if loc:
+                    return loc
+                last_err = RuntimeError(f'Expected 3xx redirect, got HTTP {resp.status}')
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get('Location') if e.headers else None
+            code = e.code
+            e.close()
+            if code in (301, 302, 303, 307, 308) and loc:
+                return loc
+            last_err = RuntimeError(f'HTTP {code} from {url}')
+            if 400 <= code < 500:
+                break
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_err = e
+        if attempt + 1 < retries:
+            time.sleep(1 + attempt)
+    raise RuntimeError(f'Failed to resolve redirect for {url}: {last_err}')
+
+
+def _decode_apkpure_path_token(path):
+    seg = path.rstrip('/').rsplit('/', 1)[-1]
+    if not seg:
+        return ''
+    padded = seg + '=' * (-len(seg) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded.encode('ascii')).decode('utf-8', 'strict')
+    except Exception:
+        return ''
+
+
+def parse_apkpure_redirect(location_url, package_name=CHATGPT_PACKAGE, source_url=APKPURE_CHATGPT_DOWNLOAD_URL):
+    """Parse APKPure's 302 Location URL for ChatGPT into normalized upstream metadata."""
+    parsed = urllib.parse.urlparse(location_url)
+    qs = urllib.parse.parse_qs(parsed.query)
+    pkg = (qs.get('package_name') or [''])[0].strip()
+    if pkg and pkg != package_name:
+        raise ValueError(f'APKPure redirect package {pkg!r} does not match expected {package_name!r}')
+
+    filename = (qs.get('filename') or [''])[0].strip()
+    ver_m = re.search(r'_([0-9]+(?:\.[0-9]+)+)_APKPure\.(?:x?apk)$', filename, re.IGNORECASE)
+    if not ver_m:
+        ver_m = re.search(r'_([0-9]+(?:\.[0-9]+)+)(?:_|\.)', filename)
+    if not ver_m:
+        raise ValueError(f'Could not extract version from APKPure filename {filename!r}')
+    ver_name = ver_m.group(1)
+
+    size_raw = (qs.get('full_size') or ['0'])[0].strip()
+    apk_size_bytes = int(size_raw) if size_raw.isdigit() else 0
+
+    decoded_token = _decode_apkpure_path_token(parsed.path)
+    version_code = ''
+    file_hash = ''
+    tok_m = re.fullmatch(re.escape(package_name) + r'_(\d+)_([0-9a-fA-F]+)', decoded_token)
+    if tok_m:
+        version_code, file_hash = tok_m.group(1), tok_m.group(2).lower()
+
+    build_id = f'{version_code}-{file_hash}' if (version_code and file_hash) else (version_code or ver_name)
+    slug = _sanitize_slug(ver_name)
+    release_tag = f'chatgpt-{slug}-{version_code}' if version_code else f'chatgpt-{slug}'
+    safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver_name)
+    return {
+        'app': 'chatgpt',
+        'package_name': package_name,
+        'version_name': ver_name,
+        'version_code': version_code,
+        'version_slug': slug,
+        'title': f'ChatGPT {ver_name}',
+        'build_id': build_id,
+        'build_name': filename or f'ChatGPT {ver_name}',
+        'apk_size_bytes': apk_size_bytes,
+        'sha256': '',
+        'download_url': location_url,
+        'fallback_url': source_url,
+        'release_tag': release_tag,
+        'out_filename': f'ChatGPT_{safe_ver}-jaecoo-patched.xapk',
+    }
+
+
 def fetch_text(url, timeout=30, retries=3):
     last_err = None
     for attempt in range(retries):
@@ -207,7 +317,9 @@ def download_apk(urls, out_path, expected_sha256=None, expected_size=None, timeo
 
     for url in clean_urls:
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+            host = (urllib.parse.urlparse(url).hostname or '').lower()
+            ua = APKPURE_USER_AGENT if (host.endswith('apkpure.com') or host.endswith('winudf.com')) else USER_AGENT
+            req = urllib.request.Request(url, headers={'User-Agent': ua})
             digest = hashlib.sha256()
             total = 0
             magic = b''
@@ -349,6 +461,47 @@ def verify_waze_dex(apk_path):
     return problems
 
 
+def verify_chatgpt_dex(apk_path):
+    """Inspect classes*.dex in a patched ChatGPT base APK for SafeVibrator rewrites."""
+    dex_names = []
+    found_safe_vibrator = False
+    rewritten_calls = 0
+    unpatched_callers = []
+
+    with zipfile.ZipFile(apk_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not re.fullmatch(r'classes\d*\.dex', name):
+                continue
+            dex_names.append(name)
+            d = dex_mod.Dex(zf.read(name))
+            for mi, code in d.methods():
+                caller = d.meth(mi)
+                cls = caller.split('->', 1)[0]
+                if cls == SAFE_VIBRATOR_CLASS:
+                    found_safe_vibrator = True
+                if cls.startswith(EXTENSION_CLASS_PREFIX):
+                    continue
+                for callee in _method_calls_in_code(d, code):
+                    if callee.startswith(VIBRATOR_CALL_PREFIX):
+                        unpatched_callers.append(f'{caller} -> {callee}')
+                    elif callee.startswith(SAFE_VIBRATOR_CALL_PREFIX):
+                        rewritten_calls += 1
+
+    problems = []
+    if not dex_names:
+        return ['no classes*.dex found in base APK'], 0
+    if not found_safe_vibrator:
+        problems.append(f'missing {SAFE_VIBRATOR_CLASS} extension class')
+    if rewritten_calls == 0:
+        problems.append(f'zero calls to {SAFE_VIBRATOR_CALL_PREFIX} found')
+    if unpatched_callers:
+        sample = ', '.join(unpatched_callers[:5])
+        problems.append(
+            f'{len(unpatched_callers)} unpatched Vibrator call(s) outside extension: {sample}'
+        )
+    return problems, rewritten_calls
+
+
 def _write_github_output(path, mapping):
     if not path:
         return
@@ -372,12 +525,18 @@ def _write_json(path, data):
 
 
 def _cmd_check(args):
-    if args.app != 'waze':
+    if args.app == 'waze':
+        page_url = args.page_url or WAZEMOD_PAGE_URL
+        html = fetch_text(page_url)
+        versions = parse_wazemod_versions(html)
+        meta = select_waze_build(versions, max_min_android=args.max_min_android, channel=args.channel)
+    elif args.app == 'chatgpt':
+        source_url = args.page_url or APKPURE_CHATGPT_DOWNLOAD_URL
+        loc = fetch_redirect_location(source_url)
+        meta = parse_apkpure_redirect(loc, package_name=CHATGPT_PACKAGE, source_url=source_url)
+    else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)
         return 2
-    html = fetch_text(args.page_url)
-    versions = parse_wazemod_versions(html)
-    meta = select_waze_build(versions, max_min_android=args.max_min_android, channel=args.channel)
     known_ids = {x.strip() for x in (args.known_id or []) if x and x.strip()}
     known_tags = {x.strip() for x in (args.known_tag or []) if x and x.strip()}
     already_seen = (meta['build_id'] in known_ids) or (meta['release_tag'] in known_tags)
@@ -487,6 +646,132 @@ def _cmd_verify_waze(args):
     return 0
 
 
+def _cmd_verify_chatgpt(args):
+    if not os.path.isfile(args.xapk):
+        print(f'Missing XAPK: {args.xapk}', file=sys.stderr)
+        return 2
+    work = tempfile.mkdtemp(prefix='verify_chatgpt_')
+    try:
+        problems = []
+        with zipfile.ZipFile(args.xapk) as zf:
+            names = zf.namelist()
+            if 'manifest.json' not in names:
+                problems.append('missing manifest.json in XAPK')
+                meta = {}
+            else:
+                meta = json.loads(zf.read('manifest.json').decode('utf-8'))
+                if meta.get('package_name') != CHATGPT_PACKAGE:
+                    problems.append(
+                        f"unexpected manifest.json package_name {meta.get('package_name')!r}"
+                    )
+                min_sdk_str = str(meta.get('min_sdk_version') or '')
+                if not min_sdk_str.isdigit() or int(min_sdk_str) > CHATGPT_EXPECTED_MIN_SDK:
+                    problems.append(
+                        f'manifest.json min_sdk_version is {min_sdk_str!r} (expected <= {CHATGPT_EXPECTED_MIN_SDK})'
+                    )
+            apks = sorted(n for n in names if n.endswith('.apk') and '/' not in n)
+            base_name = pb.find_base(apks, CHATGPT_PACKAGE)
+            for n in apks:
+                zf.extract(n, work)
+
+        base_path = os.path.join(work, base_name)
+        dex_problems, rewritten_calls = verify_chatgpt_dex(base_path)
+        problems.extend(dex_problems)
+
+        patched_sha = _file_sha256(args.xapk)
+        patched_size = os.path.getsize(args.xapk)
+        report = {
+            'xapk': args.xapk,
+            'patched_sha256': patched_sha,
+            'patched_size_bytes': patched_size,
+            'apk_count': len(apks),
+            'rewritten_vibrator_calls': rewritten_calls,
+            'dex_ok': not dex_problems,
+            'problems': list(problems),
+        }
+
+        if not args.dex_only:
+            tools, java = pb._build_tools(), pb._java()
+            aapt2 = pb._exe(tools, 'aapt2')
+            signer = os.path.join(tools, 'lib', 'apksigner.jar')
+
+            seen_certs = set()
+            seen_pkg_codes = set()
+            ver_name = ''
+            ver_code = ''
+            base_min_sdk = None
+
+            for n in apks:
+                apk_path = os.path.join(work, n)
+                certs = pb._run([java, '-jar', signer, 'verify', '--print-certs', apk_path], f'apksigner {n}')
+                digest_m = re.search(r'certificate SHA-256 digest: ([0-9a-f]+)', certs)
+                cert_sha = digest_m.group(1) if digest_m else ''
+                seen_certs.add(cert_sha)
+                if args.expect_cert and not pb.cert_matches(cert_sha, args.expect_cert):
+                    problems.append(
+                        f'{n}: certificate SHA-256 {cert_sha} does not match expected prefix {args.expect_cert}'
+                    )
+
+                badging = pb._run([aapt2, 'dump', 'badging', apk_path], f'aapt2 badging {n}')
+                pkg_m = re.search(
+                    r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'",
+                    badging,
+                )
+                pkg, code, vname = pkg_m.groups() if pkg_m else ('', '', '')
+                seen_pkg_codes.add((pkg, code))
+                if n == base_name:
+                    ver_name = vname
+                    ver_code = code
+
+                apk_min_sdk = pb.read_min_sdk(pb._manifest_of(apk_path))
+                if n == base_name:
+                    base_min_sdk = apk_min_sdk
+                if apk_min_sdk is not None and apk_min_sdk > CHATGPT_EXPECTED_MIN_SDK:
+                    problems.append(
+                        f'{n}: minSdkVersion is {apk_min_sdk} (expected <= {CHATGPT_EXPECTED_MIN_SDK})'
+                    )
+
+            if len(seen_certs) != 1 or '' in seen_certs:
+                problems.append(f'inconsistent certificates across APKs: {sorted(seen_certs)}')
+            if len(seen_pkg_codes) != 1:
+                problems.append(f'inconsistent package/versionCode across APKs: {sorted(seen_pkg_codes)}')
+            else:
+                pkg, code = next(iter(seen_pkg_codes))
+                if pkg != CHATGPT_PACKAGE:
+                    problems.append(f'unexpected package name {pkg!r} (expected {CHATGPT_PACKAGE})')
+
+            cert_sha = next(iter(seen_certs)) if len(seen_certs) == 1 else ''
+            report.update({
+                'apk_package': CHATGPT_PACKAGE,
+                'apk_version_code': ver_code,
+                'apk_version_name': ver_name,
+                'min_sdk': base_min_sdk,
+                'cert_sha256': cert_sha,
+                'problems': problems,
+            })
+            _write_github_output(args.github_output, {
+                'patched_sha256': patched_sha,
+                'patched_size_bytes': patched_size,
+                'apk_package': CHATGPT_PACKAGE,
+                'apk_version_code': ver_code,
+                'apk_version_name': ver_name,
+                'min_sdk': base_min_sdk if base_min_sdk is not None else '',
+                'cert_sha256': cert_sha,
+                'apk_count': len(apks),
+                'rewritten_vibrator_calls': rewritten_calls,
+            })
+
+        _write_json(args.json_out, report)
+        if problems:
+            for p in problems:
+                print(f'VERIFY ERROR: {p}', file=sys.stderr)
+            return 5
+        print(json.dumps(report, ensure_ascii=False))
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
     """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
     if size_bytes <= 0:
@@ -555,8 +840,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p_check = sub.add_parser('check', help='check upstream page for a newer APK release')
-    p_check.add_argument('--app', default='waze', choices=['waze'])
-    p_check.add_argument('--page-url', default=WAZEMOD_PAGE_URL)
+    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt'])
+    p_check.add_argument('--page-url', default='')
     p_check.add_argument('--channel', default='stable')
     p_check.add_argument('--max-min-android', type=int, default=HEAD_UNIT_ANDROID)
     p_check.add_argument('--known-id', action='append', default=[], help='already-built upstream build ID')
@@ -579,6 +864,13 @@ def main(argv=None):
     p_vw.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vw.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vc = sub.add_parser('verify-chatgpt', help='verify bytecode, minSdk, and signature of a patched ChatGPT XAPK')
+    p_vc.add_argument('xapk', help='patched ChatGPT XAPK path')
+    p_vc.add_argument('--expect-cert', default='', help='expected signing certificate SHA-256 prefix')
+    p_vc.add_argument('--dex-only', action='store_true', help='skip aapt2/apksigner checks')
+    p_vc.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
+    p_vc.add_argument('--json-out', help='write verification report JSON to file')
+
     p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
     p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
     p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
@@ -594,6 +886,8 @@ def main(argv=None):
         return _cmd_download(args)
     if args.cmd == 'verify-waze':
         return _cmd_verify_waze(args)
+    if args.cmd == 'verify-chatgpt':
+        return _cmd_verify_chatgpt(args)
     if args.cmd == 'update-apps-json':
         return _cmd_update_apps_json(args)
     return 2

@@ -257,6 +257,8 @@ def main(argv=None):
     ap.add_argument('--patches', action='append', required=True, help='.mpp file (repeatable)')
     ap.add_argument('--enable', action='append', default=[], help='patch name to enable explicitly (repeatable)')
     ap.add_argument('--exclusive', action='store_true', help='disable patches not named via --enable')
+    ap.add_argument('-f', '--force', action='store_true',
+                    help='bypass target version string check while still requiring every patch to apply')
     ap.add_argument('--keystore', required=True)
     ap.add_argument('--alias', required=True)
     ap.add_argument('--out', required=True)
@@ -299,6 +301,8 @@ def main(argv=None):
         before = parse_resource_dump(_run([aapt2, 'dump', 'resources', src(base)], 'aapt2 dump (before)'))
         patched_base = os.path.join(work, 'base-patched.apk')
         cmd = [java, '-jar', args.cli, 'patch']
+        if args.force:
+            cmd.append('--force')
         cmd += ['--patches=' + p for p in args.patches]
         cmd += ['--enable=' + name for name in args.enable]
         if args.exclusive:
@@ -340,6 +344,9 @@ def main(argv=None):
             patched[n] = aligned
 
         # 4. Pack the xapk again, same entry order, other files kept.
+        out_dir = os.path.dirname(os.path.abspath(args.out))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         out_tmp = args.out + '.tmp'
         with zipfile.ZipFile(args.xapk) as bundle, zipfile.ZipFile(out_tmp, 'w') as out:
             for e in entries:

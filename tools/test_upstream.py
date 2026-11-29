@@ -548,5 +548,217 @@ class UpdateAppsJsonTest(unittest.TestCase):
             self.assertNotEqual(rc, 0)
 
 
+def _build_chatgpt_test_apk(path, include_safe_vibrator=True, leave_raw_vibrator=False):
+    """Build a minimal APK zip whose classes.dex models a patched (or unpatched) ChatGPT base APK."""
+    strings = sorted([
+        'Landroid/os/Vibrator;',
+        'Lapp/jaecoo/extension/chatgpt/SafeVibrator;',
+        'Lcom/openai/chatgpt/HapticHelper;',
+        'Ljava/lang/Object;',
+        'V',
+        'VL',
+        'cancel',
+    ], key=lambda s: s.encode('utf-16-be'))
+    s_idx = {s: i for i, s in enumerate(strings)}
+
+    types = [
+        'Ljava/lang/Object;',
+        'V',
+        'Landroid/os/Vibrator;',
+        'Lapp/jaecoo/extension/chatgpt/SafeVibrator;',
+        'Lcom/openai/chatgpt/HapticHelper;',
+    ]
+    t_idx = {t: i for i, t in enumerate(types)}
+
+    buf = bytearray(0x70)
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    p_vib = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Landroid/os/Vibrator;']))
+    align4()
+
+    str_off = len(buf)
+    buf.extend(b'\x00' * (4 * len(strings)))
+
+    type_off = len(buf)
+    for t in types:
+        buf.extend(struct.pack('<I', s_idx[t]))
+
+    proto_off = len(buf)
+    protos = [
+        (s_idx['V'], t_idx['V'], 0),         # 0: ()V
+        (s_idx['VL'], t_idx['V'], p_vib),    # 1: (Landroid/os/Vibrator;)V
+    ]
+    for shorty, ret, params_off in protos:
+        buf.extend(struct.pack('<III', shorty, ret, params_off))
+
+    methods = [
+        # 0: Vibrator->cancel()V
+        (t_idx['Landroid/os/Vibrator;'], 0, s_idx['cancel']),
+        # 1: SafeVibrator->cancel(Vibrator)V
+        (t_idx['Lapp/jaecoo/extension/chatgpt/SafeVibrator;'], 1, s_idx['cancel']),
+        # 2: HapticHelper->cancel(Vibrator)V
+        (t_idx['Lcom/openai/chatgpt/HapticHelper;'], 1, s_idx['cancel']),
+    ]
+    meth_off = len(buf)
+    for cls_i, proto_i, name_i in methods:
+        buf.extend(struct.pack('<HHI', cls_i, proto_i, name_i))
+
+    cls_count = 2 if include_safe_vibrator else 1
+    cls_off = len(buf)
+    buf.extend(b'\x00' * (32 * cls_count))
+
+    for i, s in enumerate(strings):
+        struct.pack_into('<I', buf, str_off + 4 * i, len(buf))
+        raw = s.encode('utf-8')
+        buf.extend(_uleb(len(s)) + raw + b'\x00')
+
+    # SafeVibrator.cancel(Vibrator) -> invoke-virtual {v0}, Vibrator->cancel(); return-void
+    align4()
+    code_safe = len(buf)
+    insns_safe = struct.pack('<HHH', 0x106E, 0, 0x0000) + struct.pack('<H', 0x000E)
+    buf.extend(struct.pack('<HHHHII', 1, 1, 1, 0, 0, len(insns_safe) // 2) + insns_safe)
+
+    # HapticHelper.cancel(Vibrator) -> invoke-static SafeVibrator->cancel (or raw Vibrator->cancel)
+    align4()
+    code_helper = len(buf)
+    if leave_raw_vibrator:
+        call_insn = struct.pack('<HHH', 0x106E, 0, 0x0000)
+    else:
+        call_insn = struct.pack('<HHH', 0x1071, 1, 0x0000)
+    insns_helper = call_insn + struct.pack('<H', 0x000E)
+    buf.extend(struct.pack('<HHHHII', 1, 1, 1, 0, 0, len(insns_helper) // 2) + insns_helper)
+
+    def write_class_data(method_idx, code_off):
+        off = len(buf)
+        buf.extend(_uleb(0) + _uleb(0) + _uleb(1) + _uleb(0))
+        buf.extend(_uleb(method_idx) + _uleb(0x0009) + _uleb(code_off))
+        return off
+
+    cd_helper = write_class_data(2, code_helper)
+    class_defs = [
+        (t_idx['Lcom/openai/chatgpt/HapticHelper;'], 1, t_idx['Ljava/lang/Object;'], 0, 0xFFFFFFFF, 0, cd_helper, 0),
+    ]
+    if include_safe_vibrator:
+        cd_safe = write_class_data(1, code_safe)
+        class_defs.insert(
+            0,
+            (t_idx['Lapp/jaecoo/extension/chatgpt/SafeVibrator;'], 1, t_idx['Ljava/lang/Object;'], 0, 0xFFFFFFFF, 0, cd_safe, 0),
+        )
+
+    for idx, cd in enumerate(class_defs):
+        struct.pack_into('<IIIIIIII', buf, cls_off + 32 * idx, *cd)
+
+    file_size = len(buf)
+    buf[0:8] = b'dex\n035\x00'
+    struct.pack_into('<I', buf, 32, file_size)
+    struct.pack_into('<I', buf, 36, 0x70)
+    struct.pack_into('<I', buf, 40, 0x12345678)
+    struct.pack_into('<II', buf, 56, len(strings), str_off)
+    struct.pack_into('<II', buf, 64, len(types), type_off)
+    struct.pack_into('<II', buf, 72, len(protos), proto_off)
+    struct.pack_into('<II', buf, 88, len(methods), meth_off)
+    struct.pack_into('<II', buf, 96, len(class_defs), cls_off)
+
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('classes.dex', bytes(buf))
+
+
+class ChatGptUpstreamTest(unittest.TestCase):
+    SAMPLE_LOCATION = (
+        'https://data.winudf.com/XAPK/Y29tLm9wZW5haS5jaGF0Z3B0XzI2MzI4MTVfYzAzMzllYjQ'
+        '?_p=Y29tLm9wZW5haS5jaGF0Z3B0&filename=ChatGPT_1.2026.328_APKPure.xapk'
+        '&full_size=126683687&is_hot=true&package_name=com.openai.chatgpt&source=web'
+    )
+
+    def test_parse_apkpure_redirect(self):
+        meta = upstream.parse_apkpure_redirect(self.SAMPLE_LOCATION)
+        self.assertEqual(meta['app'], 'chatgpt')
+        self.assertEqual(meta['version_name'], '1.2026.328')
+        self.assertEqual(meta['version_code'], '2632815')
+        self.assertEqual(meta['build_id'], '2632815-c0339eb4')
+        self.assertEqual(meta['apk_size_bytes'], 126683687)
+        self.assertEqual(meta['release_tag'], 'chatgpt-1.2026.328-2632815')
+        self.assertEqual(meta['out_filename'], 'ChatGPT_1.2026.328-jaecoo-patched.xapk')
+        self.assertEqual(meta['download_url'], self.SAMPLE_LOCATION)
+
+    def test_parse_apkpure_redirect_rejects_wrong_package(self):
+        bad = self.SAMPLE_LOCATION.replace('com.openai.chatgpt', 'com.other.app')
+        with self.assertRaises(ValueError):
+            upstream.parse_apkpure_redirect(bad)
+
+    def test_fetch_redirect_and_check_chatgpt(self):
+        sample_loc = self.SAMPLE_LOCATION
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(302)
+                self.send_header('Location', sample_loc)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f'http://127.0.0.1:{srv.server_address[1]}/b/XAPK/com.openai.chatgpt?version=latest'
+            with tempfile.TemporaryDirectory() as tmp:
+                out_json = os.path.join(tmp, 'meta.json')
+                rc = upstream.main([
+                    'check', '--app', 'chatgpt',
+                    '--page-url', url,
+                    '--known-tag', 'chatgpt-1.2026.328-2632815',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta = json.load(f)
+                self.assertFalse(meta['has_update'])
+                self.assertEqual(meta['version_name'], '1.2026.328')
+
+                rc2 = upstream.main([
+                    'check', '--app', 'chatgpt',
+                    '--page-url', url,
+                    '--known-tag', 'chatgpt-1.2026.307-2630715',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc2, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta2 = json.load(f)
+                self.assertTrue(meta2['has_update'])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_verify_chatgpt_dex_and_xapk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good_base = os.path.join(tmp, 'good.apk')
+            _build_chatgpt_test_apk(good_base, include_safe_vibrator=True, leave_raw_vibrator=False)
+            problems, rewritten = upstream.verify_chatgpt_dex(good_base)
+            self.assertEqual(problems, [])
+            self.assertEqual(rewritten, 1)
+
+            bad_base = os.path.join(tmp, 'bad.apk')
+            _build_chatgpt_test_apk(bad_base, include_safe_vibrator=True, leave_raw_vibrator=True)
+            problems2, rewritten2 = upstream.verify_chatgpt_dex(bad_base)
+            self.assertEqual(rewritten2, 0)
+            self.assertTrue(any('unpatched Vibrator' in p for p in problems2), problems2)
+
+            xapk_path = os.path.join(tmp, 'chatgpt.xapk')
+            with zipfile.ZipFile(xapk_path, 'w') as zf:
+                zf.writestr('manifest.json', json.dumps({
+                    'package_name': 'com.openai.chatgpt',
+                    'min_sdk_version': '30',
+                }))
+                zf.write(good_base, 'com.openai.chatgpt.apk')
+            rc = upstream.main(['verify-chatgpt', xapk_path, '--dex-only'])
+            self.assertEqual(rc, 0)
+
+
 if __name__ == '__main__':
     unittest.main()
