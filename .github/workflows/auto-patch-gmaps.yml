@@ -258,6 +258,7 @@ jobs:
             echo "- \`Google Maps for MicroG-RE-BYD\`: đã đổi gói sang \`$APK_PACKAGE\`"
             echo "- \`Google Maps head unit manifest\`: đã gỡ \`sharedUserId\` và đặt \`gwpAsanMode=never\` cho Android 11"
             echo "- \`Google Maps provider installer fix\`: cho phép \`ProviderInstaller\` nạp \`GmsCore_OpenSSL\` từ MicroG để tải map tiles"
+            echo "- \`Google Maps hdpi density\`: ép mật độ \`240 dpi\` (\`hdpi\`) trong \`attachBaseContext\` để icon và thanh tìm kiếm hiển thị to rõ trên màn hình 160 dpi"
             echo "- \`Google Maps cluster chrome\`: đã gắn \`ClusterChrome.install\` và \`ClusterChrome.setIds\` vào \`GoogleMapsApplication.<init>\`"
             echo "- Resource ID khớp trong APK: **${MATCHED_ID_COUNT}/${TOTAL_EXPECTED_IDS}**"
             echo ""

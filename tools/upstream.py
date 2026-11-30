@@ -48,6 +48,7 @@ GMAPS_UPSTREAM_PACKAGE = 'com.google.android.apps.maps'
 GMAPS_PATCHED_PACKAGE = 'app.morphe.android.apps.maps'
 GMAPS_EXPECTED_MIN_SDK = 30
 GMAPS_APPLICATION_CTOR = 'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;-><init>()V'
+GMAPS_DENSITY_WRAP_CALL = 'Lapp/jaecoo/extension/cluster/DensityOverride;->wrap(Landroid/content/Context;)Landroid/content/Context;'
 GMAPS_EXPECTED_RESOURCE_IDS = (
     'search_omnibox_container',
     'layers_fab_button',
@@ -567,10 +568,11 @@ def verify_chatgpt_dex(apk_path):
 
 
 def verify_gmaps_dex(apk_path):
-    """Inspect classes*.dex inside a patched Google Maps APK for ClusterChrome hooks."""
+    """Inspect classes*.dex inside a patched Google Maps APK for ClusterChrome & DensityOverride hooks."""
     dex_names = []
     found_ctor = False
     ctor_calls = set()
+    found_density_wrap = False
 
     with zipfile.ZipFile(apk_path) as zf:
         for name in sorted(zf.namelist()):
@@ -581,6 +583,12 @@ def verify_gmaps_dex(apk_path):
             for _, code in dex_mod.find_method(d, GMAPS_APPLICATION_CTOR):
                 found_ctor = True
                 ctor_calls.update(_method_calls_in_code(d, code))
+            if not found_density_wrap:
+                for mi, code in d.methods():
+                    if d.meth(mi).endswith('->attachBaseContext(Landroid/content/Context;)V'):
+                        if GMAPS_DENSITY_WRAP_CALL in _method_calls_in_code(d, code):
+                            found_density_wrap = True
+                            break
 
     problems = []
     if not dex_names:
@@ -594,6 +602,8 @@ def verify_gmaps_dex(apk_path):
         ):
             if not any(c.startswith(req) for c in ctor_calls):
                 problems.append(f'GoogleMapsApplication.<init> missing call to {req}')
+    if not found_density_wrap:
+        problems.append(f'attachBaseContext missing call to {GMAPS_DENSITY_WRAP_CALL}')
     return problems
 
 

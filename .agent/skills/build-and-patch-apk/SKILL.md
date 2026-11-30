@@ -87,6 +87,8 @@ python -I tools/patch_bundle.py D:/Jaecoo/ChatGPT_1.2026.307_APKPure.xapk `
 
 ## 4. Static Verification After Patching
 
+> **Important (`hdpi` on 160 dpi head units):** `aapt2 optimize --target-densities hdpi` (`tools/patch_apk.py --target-densities hdpi`) only strips non-hdpi bitmap resources to shrink APK size—it does **not** change runtime `densityDpi`. Whenever a user asks to patch an APK to `hdpi` so icons/UI scale 1.5× larger on a 160 dpi head unit, you MUST also hook `app.jaecoo.extension.cluster.DensityOverride.wrap(Context)` (in `extensions/cluster.mpe`) in the main Activity's `attachBaseContext(Context)` before `super.attachBaseContext(ctx)`.
+
 1. **CLI log**: Confirm every expected patch printed `Applied` and zero `Skipping` / `SEVERE` lines (`patch_bundle.py` checks this automatically and exits 5 on failure).
 2. **Certificate SHA-256**: Verify with `apksigner verify --print-certs <out.apk>` that the digest matches the table above.
 3. **Bytecode spot-check**: Extract `classes*.dex` into a temp dir and verify with `tools/dex.py`:

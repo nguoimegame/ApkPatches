@@ -760,23 +760,30 @@ class ChatGptUpstreamTest(unittest.TestCase):
             self.assertEqual(rc, 0)
 
 
-def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
+def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True, include_density_wrap=True):
     strings = sorted([
         '<init>',
+        'LL',
         'Landroid/app/Application;',
+        'Landroid/content/Context;',
         'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+        'Lapp/jaecoo/extension/cluster/DensityOverride;',
         'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;',
         'Ljava/lang/Object;',
         'Ljava/lang/String;',
         'V',
         'VL',
+        'attachBaseContext',
         'install',
         'setIds',
+        'wrap',
     ])
     s_idx = {s: i for i, s in enumerate(strings)}
     types = [
         'Landroid/app/Application;',
+        'Landroid/content/Context;',
         'Lapp/jaecoo/extension/cluster/ClusterChrome;',
+        'Lapp/jaecoo/extension/cluster/DensityOverride;',
         'Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;',
         'Ljava/lang/Object;',
         'Ljava/lang/String;',
@@ -798,6 +805,10 @@ def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
     buf.extend(struct.pack('<IH', 1, t_idx['Ljava/lang/String;']))
     align4()
 
+    p_ctx = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Landroid/content/Context;']))
+    align4()
+
     str_off = len(buf)
     buf.extend(b'\x00' * (4 * len(strings)))
 
@@ -807,9 +818,11 @@ def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
 
     proto_off = len(buf)
     protos = [
-        (s_idx['V'], t_idx['V'], 0),        # 0: ()V
-        (s_idx['VL'], t_idx['V'], p_app),   # 1: (Landroid/app/Application;)V
-        (s_idx['VL'], t_idx['V'], p_str),   # 2: (Ljava/lang/String;)V
+        (s_idx['V'], t_idx['V'], 0),                                   # 0: ()V
+        (s_idx['VL'], t_idx['V'], p_app),                              # 1: (Landroid/app/Application;)V
+        (s_idx['VL'], t_idx['V'], p_str),                              # 2: (Ljava/lang/String;)V
+        (s_idx['VL'], t_idx['V'], p_ctx),                              # 3: (Landroid/content/Context;)V
+        (s_idx['LL'], t_idx['Landroid/content/Context;'], p_ctx),      # 4: (Landroid/content/Context;)Landroid/content/Context;
     ]
     for shorty, ret, params_off in protos:
         buf.extend(struct.pack('<III', shorty, ret, params_off))
@@ -819,8 +832,12 @@ def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
         (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 1, s_idx['install']),
         # 1: ClusterChrome->setIds(String)V
         (t_idx['Lapp/jaecoo/extension/cluster/ClusterChrome;'], 2, s_idx['setIds']),
-        # 2: GoogleMapsApplication-><init>()V
+        # 2: DensityOverride->wrap(Context)Context
+        (t_idx['Lapp/jaecoo/extension/cluster/DensityOverride;'], 4, s_idx['wrap']),
+        # 3: GoogleMapsApplication-><init>()V
         (t_idx['Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;'], 0, s_idx['<init>']),
+        # 4: GoogleMapsApplication->attachBaseContext(Context)V
+        (t_idx['Lcom/google/android/apps/gmm/base/app/GoogleMapsApplication;'], 3, s_idx['attachBaseContext']),
     ]
     meth_off = len(buf)
     for cls_i, proto_i, name_i in methods:
@@ -844,9 +861,18 @@ def _build_gmaps_test_apk(path, include_install=True, include_set_ids=True):
     insns.extend(struct.pack('<H', 0x000E))
     buf.extend(struct.pack('<HHHHII', 1, 1, 1, 0, 0, len(insns) // 2) + insns)
 
+    align4()
+    code_attach = len(buf)
+    attach_insns = bytearray()
+    if include_density_wrap:
+        attach_insns.extend(struct.pack('<HHH', 0x1071, 2, 0x0000))
+    attach_insns.extend(struct.pack('<H', 0x000E))
+    buf.extend(struct.pack('<HHHHII', 2, 2, 1, 0, 0, len(attach_insns) // 2) + attach_insns)
+
     cd_off = len(buf)
-    buf.extend(_uleb(0) + _uleb(0) + _uleb(1) + _uleb(0))
-    buf.extend(_uleb(2) + _uleb(0x10001) + _uleb(code_ctor))
+    buf.extend(_uleb(0) + _uleb(0) + _uleb(1) + _uleb(1))
+    buf.extend(_uleb(3) + _uleb(0x10001) + _uleb(code_ctor))
+    buf.extend(_uleb(4) + _uleb(0x0001) + _uleb(code_attach))
 
     struct.pack_into(
         '<IIIIIIII',

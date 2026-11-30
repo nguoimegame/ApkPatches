@@ -59,10 +59,11 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
 ## Trạng thái (2026-11-30)
 
 - **26.47.01.1022347503** (`versionCode=1068892692`, APKPure):
-  - **Kiểm tĩnh:** cả 4 bản vá (`Google Maps for MicroG-RE-BYD`, `Google Maps cluster chrome`, `Google Maps head unit manifest`, `Google Maps provider installer fix`) đều `Applied` không cần `--force`; gói `app.morphe.android.apps.maps`, `minSdkVersion=29`, không còn `sharedUserId`, `gwpAsanMode=0 (never)`, chữ ký khớp `69c93cdd…ccb28`, `GoogleMapsApplication.<init>` gọi `ClusterChrome.install` & `setIds`, 3/3 resource ID còn nguyên.
+  - **Kiểm tĩnh:** cả 5 bản vá (`Google Maps for MicroG-RE-BYD`, `Google Maps cluster chrome`, `Google Maps head unit manifest`, `Google Maps provider installer fix`, `Google Maps hdpi density`) đều `Applied` không cần `--force`; gói `app.morphe.android.apps.maps`, `minSdkVersion=29`, không còn `sharedUserId`, `gwpAsanMode=0 (never)`, chữ ký khớp `69c93cdd…ccb28`, `GoogleMapsApplication.<init>` gọi `ClusterChrome.install` & `setIds`, `attachBaseContext` gọi `DensityOverride.wrap` (ép 240 dpi), 3/3 resource ID còn nguyên.
   - **Emulator `otoAutomative` (Android 11 / API 30, có `app.revanced.android.gms`):**
     - `Google Maps head unit manifest` (`gwpAsanMode="never"`, gỡ `sharedUserId`) khắc phục crash `SIGSEGV` trong `libandroid_runtime.so` trên Android 11.
     - `Google Maps provider installer fix` bỏ qua bước kiểm tra chữ ký Google (`isGooglePlayServicesAvailable(ctx, 0)`) mà Maps 26.47+ mới thêm vào `ProviderInstaller.installIfNeeded(Context)`, giúp `ProviderInstaller` nạp `GmsCore_OpenSSL` từ MicroG thành công và tải đầy đủ bản đồ (map tiles) thay vì trắng màn.
+    - `Google Maps hdpi density` ép `densityDpi = 240` (`hdpi`) trong `attachBaseContext`, giúp icon và thanh tìm kiếm hiển thị to rõ 1.5× trên màn 160 dpi (giống bản `-hdpi` trước đây).
     - Cài sạch và mở `MapsActivity` tải đầy đủ bản đồ + đăng nhập MicroG với **0 lỗi Java (`AndroidRuntime:E`) và 0 crash native (`-b crash`)**.
     - Test display phụ `1280x720/160` (`displayId=1`): `ClusterChrome` hoạt động (`cluster chrome installed`, `secondary display=true`), ẩn thành công thanh tìm kiếm (`search_omnibox_container`) và thanh tab dưới (`footer_container`).
   - **Chưa thử thực tế trên xe.**

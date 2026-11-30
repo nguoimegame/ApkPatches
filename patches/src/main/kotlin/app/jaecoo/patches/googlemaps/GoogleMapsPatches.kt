@@ -3,13 +3,18 @@ package app.jaecoo.patches.googlemaps
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_GOOGLE_MAPS
 import app.jaecoo.patches.shared.cluster.clusterChromePatch
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.document
+import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import org.w3c.dom.Document
 import org.w3c.dom.Element
@@ -117,6 +122,72 @@ val googleMapsProviderInstallerPatch = patch(
         } else {
             logger.info("No pre-createPackageContext GMS check found in ${method.definingClass}->${method.name} (older Maps layout)")
         }
+    }
+}
+
+@Suppress("unused")
+val googleMapsHdpiDensityPatch = patch(
+    name = "Google Maps hdpi density",
+    description = "Force 240 dpi (hdpi) UI scaling on 160 dpi head unit screens.",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
+
+    extendWith("extensions/cluster.mpe")
+
+    execute {
+        var current: String? = "Lcom/google/android/maps/MapsActivity;"
+        var targetClass: String? = null
+        while (current != null && !current.startsWith("Landroid/")) {
+            val classDef = classDefByOrNull(current) ?: break
+            val hasAttach = classDef.methods.any { m ->
+                m.name == "attachBaseContext" &&
+                    m.returnType == "V" &&
+                    m.parameterTypes == listOf("Landroid/content/Context;")
+            }
+            if (hasAttach) {
+                targetClass = current
+                break
+            }
+            current = classDef.superclass
+        }
+        if (targetClass == null) {
+            throw PatchException("Could not find attachBaseContext(Context) in MapsActivity hierarchy")
+        }
+
+        val mutableClass = mutableClassDefBy(targetClass)
+        val method = mutableClass.methods.first { m ->
+            m.name == "attachBaseContext" &&
+                m.returnType == "V" &&
+                m.parameterTypes == listOf("Landroid/content/Context;")
+        }
+        val insns = method.implementation?.instructions?.toList()
+            ?: throw PatchException("$targetClass->attachBaseContext has no implementation")
+
+        val superIndex = insns.indexOfLast { insn ->
+            if (insn.opcode != Opcode.INVOKE_SUPER && insn.opcode != Opcode.INVOKE_SUPER_RANGE) return@indexOfLast false
+            val ref = (insn as? ReferenceInstruction)?.reference as? MethodReference ?: return@indexOfLast false
+            ref.name == "attachBaseContext" && ref.parameterTypes == listOf("Landroid/content/Context;")
+        }
+        if (superIndex < 0) {
+            throw PatchException("$targetClass->attachBaseContext has no invoke-super attachBaseContext")
+        }
+
+        val superInsn = insns[superIndex]
+        val ctxReg = when (superInsn) {
+            is FiveRegisterInstruction -> superInsn.registerD
+            is RegisterRangeInstruction -> superInsn.startRegister + 1
+            else -> throw PatchException("Unsupported invoke-super format in $targetClass->attachBaseContext")
+        }
+
+        method.addInstructions(
+            superIndex,
+            """
+                invoke-static/range { v$ctxReg .. v$ctxReg }, Lapp/jaecoo/extension/cluster/DensityOverride;->wrap(Landroid/content/Context;)Landroid/content/Context;
+                move-result-object v$ctxReg
+            """.trimIndent(),
+        )
+        logger.info("Hooked hdpi DensityOverride.wrap in $targetClass->attachBaseContext (v$ctxReg)")
     }
 }
 

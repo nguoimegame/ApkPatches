@@ -36,8 +36,9 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
 3. **Giữ đồng bộ hợp đồng `navinfo`:**
    - Bản gốc của `NavInfoClient.java` nằm ở `../JaecooApp/tools/navinfo/NavInfoClient.java`. Bản sao tại `extensions/vietmap/src/main/java/com/example/jaecooapp/navinfo/client/NavInfoClient.java` phải giữ **giống hệt**. Khi sửa hợp đồng, đối chiếu `../JaecooApp/docs/navinfo-contract.md`.
 4. **Không làm crash app đích & không đổi giao diện màn giữa:**
-   - Mọi lỗi runtime trong extension (`ClusterChrome`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`, `WazeVoiceLanguage`) phải được bắt an toàn để không làm app crash.
+   - Mọi lỗi runtime trong extension (`ClusterChrome`, `DensityOverride`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`, `WazeVoiceLanguage`) phải được bắt an toàn để không làm app crash.
    - `ClusterChrome` chỉ ẩn view trên display phụ (`displayId != Display.DEFAULT_DISPLAY`) và khôi phục đúng trạng thái app đặt lần cuối khi quay về màn chính.
+   - **Vá `hdpi` cho head unit (160 dpi):** `aapt2 optimize --target-densities hdpi` **chỉ giảm dung lượng** (lược ảnh mật độ khác), **không** làm to icon/UI lúc chạy. Để app thực sự hiển thị chuẩn `hdpi` (240 dpi, to gấp 1.5×) trên head unit 160 dpi, bắt buộc phải gắn thêm hook runtime `app.jaecoo.extension.cluster.DensityOverride.wrap(Context)` (trong `extensions/cluster.mpe`) vào `attachBaseContext(Context)` trước `super.attachBaseContext(...)` của Activity chính.
 5. **Tương thích Android API 26 cho patch:**
    - Module `patches` chạy `checkAndroidApi` (AnimalSniffer + D8 desugar ở API 26). Không dùng API JDK không có trên Android 8+.
 
