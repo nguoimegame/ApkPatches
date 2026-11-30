@@ -13,10 +13,11 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
   - `googlemaps/GoogleMapsPatches.kt`: `Google Maps cluster chrome` (chạy trước bản vá microG cộng đồng đổi tên gói thành `app.morphe.android.apps.maps`).
   - `vietmap/VietmapPatches.kt`: `Vietmap navinfo` (chèn `VietmapTap.onCall` vào `MainActivity.onMethodCall`, gắn `extensions/vietmap.mpe`, thêm `com.example.jaecooapp` vào `<queries>`).
   - `chatgpt/ChatGptPatches.kt` & `SafeVibratorCalls.kt`: `ChatGPT no vibrator` (rewrite `invoke-virtual(/range)` tới `android.os.Vibrator` sang `SafeVibrator` trong `extensions/chatgpt.mpe`) và `ChatGPT min SDK 30`.
+  - `chatgpt/ChatGptMicrogPatch.kt` & `MicrogNames.kt` (+ `patches/src/main/resources/app/jaecoo/patches/chatgpt/microg-names.txt`): `ChatGPT microG support` (đăng nhập Google qua MicroG RE `app.revanced.android.gms`: đổi chuỗi action/permission/authority GMS sang tên của MicroG RE, hàm kiểm Play services trả lời bằng `MicroG.availability`, manifest thêm `<queries>` và meta-data `SPOOFED_PACKAGE_SIGNATURE` = SHA-1 chứng chỉ Play gốc của ChatGPT).
 - `extensions/`:
   - `cluster/` (`ClusterChrome.java`, `HideState.java`): ẩn view khi cửa sổ nằm trên display khác `Display.DEFAULT_DISPLAY`, khôi phục trạng thái gốc khi về màn chính; log chế độ dò dưới tag `ApkPatches`.
   - `vietmap/` (`VietmapTap.java`, `VietmapManeuvers.java`, `NavInfoClient.java`): đọc `MethodCall` Flutter và gửi snapshot theo hợp đồng navinfo về `JaecooApp` (tag `JaecooTap`).
-  - `chatgpt/` (`SafeVibrator.java`): hàm bọc null-safe cho `android.os.Vibrator`.
+  - `chatgpt/` (`SafeVibrator.java`, `MicroG.java`): hàm bọc null-safe cho `android.os.Vibrator`; `MicroG.availability` trả `SUCCESS` khi MicroG RE đã cài và bật.
   - `waze/` (`WazeVoiceLanguage.java`, `ClipVoice.java`): xác định ngôn ngữ giọng Waze lúc mới mở (đọc `waze_config.db`) để WazeMod không phát clip tiếng Việt cho giọng khác; log tag `ApkPatches`.
 - `tools/`:
   - `patch_apk.py` (+ `test_patch_apk.py`): gói lệnh Morphe CLI cho APK đơn (Waze, Google Maps, Vietmap), bắt lỗi patch bị skip/SEVERE, hỗ trợ `--expect-cert` khóa SHA-256 chứng chỉ và ghi file nguyên tử.
@@ -36,7 +37,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
 3. **Giữ đồng bộ hợp đồng `navinfo`:**
    - Bản gốc của `NavInfoClient.java` nằm ở `../JaecooApp/tools/navinfo/NavInfoClient.java`. Bản sao tại `extensions/vietmap/src/main/java/com/example/jaecooapp/navinfo/client/NavInfoClient.java` phải giữ **giống hệt**. Khi sửa hợp đồng, đối chiếu `../JaecooApp/docs/navinfo-contract.md`.
 4. **Không làm crash app đích & không đổi giao diện màn giữa:**
-   - Mọi lỗi runtime trong extension (`ClusterChrome`, `DensityOverride`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`, `WazeVoiceLanguage`) phải được bắt an toàn để không làm app crash.
+   - Mọi lỗi runtime trong extension (`ClusterChrome`, `DensityOverride`, `VietmapTap`, `NavInfoClient`, `SafeVibrator`, `MicroG`, `WazeVoiceLanguage`) phải được bắt an toàn để không làm app crash.
    - `ClusterChrome` chỉ ẩn view trên display phụ (`displayId != Display.DEFAULT_DISPLAY`) và khôi phục đúng trạng thái app đặt lần cuối khi quay về màn chính.
    - **Vá `hdpi` cho head unit (160 dpi):** `aapt2 optimize --target-densities hdpi` **chỉ giảm dung lượng** (lược ảnh mật độ khác), **không** làm to icon/UI lúc chạy. Để app thực sự hiển thị chuẩn `hdpi` (240 dpi, to gấp 1.5×) trên head unit 160 dpi, bắt buộc phải gắn thêm hook runtime `app.jaecoo.extension.cluster.DensityOverride.wrap(Context)` (trong `extensions/cluster.mpe`) vào `attachBaseContext(Context)` trước `super.attachBaseContext(...)` của Activity chính.
 5. **Tương thích Android API 26 cho patch:**

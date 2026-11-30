@@ -1,6 +1,7 @@
 package app.jaecoo.patches
 
 import app.jaecoo.patches.chatgpt.WRAPPED
+import app.jaecoo.patches.chatgpt.chatGptMicrogPatch
 import app.jaecoo.patches.chatgpt.chatGptMinSdkPatch
 import app.jaecoo.patches.chatgpt.chatGptNoVibratorPatch
 import app.jaecoo.patches.googlemaps.googleMapsClusterChromePatch
@@ -153,8 +154,9 @@ class ArchitectureAndContractTest {
             vietmapNavInfoPatch,
             chatGptNoVibratorPatch,
             chatGptMinSdkPatch,
+            chatGptMicrogPatch,
         )
-        assertEquals(8, patches.map { it.name }.distinct().size, "Patch names must be unique")
+        assertEquals(9, patches.map { it.name }.distinct().size, "Patch names must be unique")
         for (patch in patches) {
             assertTrue(!patch.name.isNullOrBlank(), "Patch name must not be blank")
             assertTrue(!patch.description.isNullOrBlank(), "Patch '${patch.name}' must have a description")

@@ -251,6 +251,7 @@ jobs:
             echo "### Kiểm tra tĩnh tự động"
             echo "- \`ChatGPT no vibrator\`: đã bọc **${REWRITTEN_CALLS}** lời gọi sang \`SafeVibrator\`, không còn lời gọi \`android.os.Vibrator\` trần ngoài extension"
             echo "- \`ChatGPT min SDK 30\`: toàn bộ APK và \`manifest.json\` có \`minSdkVersion <= 30\`"
+            echo "- \`ChatGPT microG support\`: đăng nhập Google qua MicroG RE (\`app.revanced.android.gms\`); xe cần cài MicroG RE và thêm tài khoản Google trong MicroG RE"
             echo "- Resource ID của APK chính giữ nguyên hoàn toàn (không lệch split)"
             echo ""
             echo "> **Lưu ý:** Đây là bản build tự động (**Pre-release**), **chưa thử thực tế trên xe**."

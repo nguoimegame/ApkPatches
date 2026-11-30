@@ -116,3 +116,73 @@ Bản vá: `ChatGPT no vibrator` (`patches/.../chatgpt/ChatGptPatches.kt`, hàm 
   `IVibratorService.arePrimitivesSupported` từ `SafeVibrator.areAllPrimitivesSupported`: Vibrator
   không null nhưng dịch vụ vibrator không có. Đã sửa: mọi hàm bọc bắt `RuntimeException` (test
   `brokenVibratorNeverThrows`, Vibrator giả ném lỗi). Cần vá lại xapk và thử lại trên xe.
+
+## Đăng nhập Google qua microG (`ChatGPT microG support`, 2026-11-30)
+
+### Vì sao
+
+Xe không có Google Play services. Nút "Continue with Google" của ChatGPT dùng Credential Manager
+(`androidx.credentials` + `credentials-play-services-auth`, `GetSignInWithGoogleOption`, server
+client id `799222349882-…apps.googleusercontent.com`), tức là gọi dịch vụ GMS
+(`com.google.android.gms.identitycredentials.service.START`, `…auth.api.identity.service.signin.START`).
+Không có GMS thì nút này hỏng. Kho JaecooServer đã phát MicroG RE (`app.revanced.android.gms`,
+bản dùng cho Google Maps), nên cho ChatGPT dùng chung.
+
+### Cách làm
+
+Không đổi tên gói (`com.openai.chatgpt` giữ nguyên để cài đè bản trên xe). Bản vá
+`ChatGPT microG support` (`patches/.../chatgpt/ChatGptMicrogPatch.kt`, `MicrogNames.kt`):
+
+1. **Đổi chuỗi trong bytecode:** mọi `const-string` bằng `com.google.android.gms` thành
+   `app.revanced.android.gms`; mọi action / permission / authority mà MicroG RE khai báo dưới
+   `app.revanced.*` (danh sách `patches/src/main/resources/app/jaecoo/patches/chatgpt/microg-names.txt`,
+   311 tên, sinh từ manifest MicroG RE 7.4.0 bằng `aapt2 dump xmltree`) đổi `com.google.` →
+   `app.revanced.`; `content://` trên các authority đó cũng đổi. Không đổi khoá bundle, AIDL
+   descriptor, tên module dynamite và meta-data `com.google.android.gms.version` (MicroG RE dùng
+   đúng tên Google). Không thấy `…identity.service.signin.START` thì bản vá dừng (ChatGPT đã đổi
+   cách đăng nhập). Bản 1.2026.307: đổi 22 chuỗi khác nhau.
+2. **Hàm kiểm Play services** (`isGooglePlayServicesAvailable(Context, int)` của thư viện, tìm bằng
+   chuỗi `MetadataValueReader` + `This should never happen.`, ở 1.2026.307 là `Lvw50;->b`): đầu hàm
+   trả luôn `MicroG.availability(context)` (`extensions/chatgpt/.../MicroG.java`): 0 nếu MicroG RE
+   đã cài và bật, 3 nếu bị tắt, 1 nếu không có hoặc lỗi (không bao giờ ném lỗi). Không vá thì
+   thư viện thấy MicroG RE không mang chứng chỉ Google và trả `SERVICE_INVALID` (9), giống lỗi
+   `ProviderInstaller` của Google Maps 26.47.
+3. **Manifest:** `<queries><package android:name="app.revanced.android.gms"/>` (Android 11 ẩn gói),
+   action/permission `com.google.android.c2dm.*` của FCM đổi sang `app.revanced.android.c2dm.*`,
+   và ba meta-data MicroG RE đọc (`org.microg.gms.common.PackageSpoofUtils`):
+   `app.revanced.android.gms.SPOOFED_PACKAGE_NAME` = `com.openai.chatgpt`,
+   `app.revanced.android.gms.SPOOFED_PACKAGE_SIGNATURE` = `51a2f260766c9c1a83b7dd5b4572040ac23e4aea`,
+   `app.revanced.MICROG_PACKAGE_NAME` = `app.revanced.android.gms`.
+
+**Chữ ký:** Google chỉ cấp ID token cho OAuth client của OpenAI khi (gói, SHA-1 chứng chỉ) khớp
+chứng chỉ ChatGPT trên Play. Bản vá ký lại bằng khóa khác, nên MicroG RE phải báo SHA-1 gốc.
+SHA-1 trên lấy từ APK chính APKPure 1.2026.307 (`apksigner verify --print-certs`, `CN=Android,
+O=Google Inc.`, SHA-256 `b24f4bfb…40473c`, khóa Play App Signing). Nếu OpenAI đổi khóa ký (hiếm),
+phải cập nhật `CHATGPT_SIGNATURE_SHA1` trong `MicrogNames.kt`.
+
+Phương án đã bỏ: dùng bản vá GmsCore support của Morphe/ReVanced (chỉ có cho app Google, đổi tên
+gói và kèm phần riêng của YouTube); fork thư viện GMS (phải làm lại mỗi bản ChatGPT).
+
+### Trên xe cần
+
+1. Cài MicroG RE từ kho JaecooServer (cùng bản với Google Maps), mở MicroG RE → Tài khoản → thêm
+   tài khoản Google (chủ xe tự đăng nhập).
+2. Cài XAPK ChatGPT đã vá (cùng khóa, cài đè được), bấm "Continue with Google", chọn tài khoản
+   trong cửa sổ của MicroG RE.
+
+Không cài MicroG RE thì `MicroG.availability` trả 1 (`SERVICE_MISSING`), ChatGPT cư xử như khi không có Play services.
+
+### Trạng thái (2026-11-30)
+
+- Kiểm tĩnh trên 1.2026.307 (khóa thử dùng một lần): cả 3 bản vá `Applied`; trong dex không còn
+  `com.google.android.gms` hay `…identity.service.signin.START` dạng Google; `Lvw50;->b` gọi
+  `MicroG.availability`; manifest có `<queries>` MicroG RE, c2dm đã đổi và 3 meta-data.
+- Emulator `C5Automative` (API 30, có dịch ARM) + MicroG RE 7.4.0: mở app không crash, log
+  `ApkPatches: microG availability 0`, MicroG RE log `SpoofUtils: package signature of
+  com.openai.chatgpt spoofed to 51a2f260…4aea`. Bấm "Continue with Google": ChatGPT gọi
+  `app.revanced.android.gms.identitycredentials.service.START` → MicroG RE
+  `IdentityCredentialApiService.getCredential` → mở `IdentityCredentialChooserActivity`. Emulator
+  chưa có tài khoản Google trong MicroG RE (`dumpsys account`: 0) nên cửa sổ đóng ngay và ChatGPT báo
+  "Something went wrong… (-9)".
+- **Chưa thử:** chọn tài khoản thật và nhận ID token (cần chủ xe đăng nhập Google trong MicroG RE),
+  và FCM (thông báo đẩy) qua MicroG RE. Cần thử trên emulator có tài khoản hoặc trên xe.
