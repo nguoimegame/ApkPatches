@@ -82,4 +82,6 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
 
 Làm cho app khác (cùng cách: tìm service chiếu Android Auto, bản vá cổng người gọi, host đóng vai Android Auto):
 xem mục 7 của `../JaecooApp/docs/gmaps-embed-research.md`. `ProjectionGate` dùng chung được, chỉ cần chèn
-`ProjectionGate.allowed()` vào hàm kiểm người gọi của app đó.
+`ProjectionGate.allowed()` vào hàm kiểm người gọi của app đó. Waze và Vietmap không có service chiếu Gearhead mà dùng
+Car App Library: bản vá dùng chung `carAppHostPatch` (`shared/carapp/`) với `ProjectionGate.allowedHost`, xem
+[waze.md](waze.md) và [vietmap.md](vietmap.md).

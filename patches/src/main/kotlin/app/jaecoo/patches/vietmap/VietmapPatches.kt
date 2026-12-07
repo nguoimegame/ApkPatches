@@ -1,6 +1,7 @@
 package app.jaecoo.patches.vietmap
 
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_VIETMAP
+import app.jaecoo.patches.shared.carapp.carAppHostPatch
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.document
@@ -66,3 +67,13 @@ val vietmapNavInfoPatch = patch(
         )
     }
 }
+
+/**
+ * Lets JaecooApp host VIETMAP LIVE's Android Auto screen (`VIETMAPLiveAndroidAutoService`) so a
+ * JLauncher card can show the Vietmap map. See docs/vietmap.md.
+ */
+@Suppress("unused")
+val vietmapCarAppHostPatch = carAppHostPatch(
+    name = "Vietmap car app host",
+    compatibility = COMPATIBILITY_VIETMAP,
+)

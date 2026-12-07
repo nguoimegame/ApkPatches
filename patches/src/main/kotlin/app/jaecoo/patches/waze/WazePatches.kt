@@ -1,6 +1,7 @@
 package app.jaecoo.patches.waze
 
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_WAZE
+import app.jaecoo.patches.shared.carapp.carAppHostPatch
 import app.jaecoo.patches.shared.cluster.clusterChromePatch
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.StringComparisonType
@@ -111,4 +112,14 @@ val wazeClusterChromePatch = clusterChromePatch(
     hiddenIds = WAZE_HIDDEN_IDS,
     hiddenTags = WAZE_HIDDEN_TAGS,
     dependsOnPatches = listOf(wazeHideStartStateSheetPatch),
+)
+
+/**
+ * Lets JaecooApp host Waze's Android Auto screen (`com.waze.car_lib.WazeCarAppService`) so a
+ * JLauncher card can show the Waze map. See docs/waze.md.
+ */
+@Suppress("unused")
+val wazeCarAppHostPatch = carAppHostPatch(
+    name = "Waze car app host",
+    compatibility = COMPATIBILITY_WAZE,
 )

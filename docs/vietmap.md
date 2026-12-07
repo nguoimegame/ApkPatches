@@ -64,6 +64,24 @@ cụm đồng hồ (biển tốc độ, widget `AlertBadgeView` trên bản đ�
 Bản vá cũ (≤ JaecooApp 4.8.27, gửi method `"vietmap"`) không còn được JaecooApp mới nhận: cập nhật JaecooApp và
 Vietmap vá cùng lúc.
 
+## Chiếu vào khung bản đồ JLauncher (Android Auto, 2026-12-07)
+
+Bản vá **Vietmap car app host** (`shared/carapp/CarAppHostPatch.kt`, thêm `extensions/cluster.mpe` cho lớp
+`ProjectionGate`) cho JaecooApp làm host Android Auto của
+`vn.vietmap.vietmap_live_navigation_plugin.android_auto2.VIETMAPLiveAndroidAutoService` (exported, không khai `permission`).
+
+Waze và VIETMAP LIVE không có service chiếu Gearhead như Google Maps; phần Android Auto của chúng là
+Car App Library (`androidx.car.app.CarAppService`): host (Android Auto) vẽ template (thẻ rẽ, nút…), app chỉ vẽ bản đồ vào
+`Surface` host đưa (`SurfaceContainer`, quyền `androidx.car.app.ACCESS_SURFACE`).
+
+- R8 đổi tên lớp của thư viện trong Vietmap 3.4.4: `HostValidator.isValidHost` là `validation/a;->b(Landroidx/car/app/I;)Z`,
+  `HostInfo` là `Landroidx/car/app/I;`. Bản vá tìm theo hình dạng trong `CarAppBinder` (lớp có `<init>(String, int)` +
+  lời gọi trả `boolean` chỉ nhận lớp đó), không theo tên; chèn sau `move-result`: validator trả `false` thì
+  `ProjectionGate.allowedHost(hostInfo)` cho qua `com.example.jaecooapp` khi gói đúng là của uid gọi.
+- Kiểm tĩnh trên 3.4.4: bản vá `Applied`, hook ở `CarAppBinder.onHandshakeCompleted`.
+- Phía JaecooApp: `mapsprojection/CarAppProjection` (mục 8 của `../JaecooApp/docs/gmaps-embed-research.md`). Đã thử trên
+  emulator `J5_Emu`: bản đồ Vietmap hiện trong khung dưới đồng hồ, kéo được. Template (thẻ rẽ, nút) chưa vẽ.
+
 ## Tạo bản vá (repo ApkPatches)
 
 Bản vá nằm ở `patches/.../vietmap/VietmapPatches.kt` (lời gọi chèn vào `MainActivity.onMethodCall` và

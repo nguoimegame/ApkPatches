@@ -4,7 +4,9 @@ import android.content.Context;
 import android.os.Binder;
 import android.util.Log;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * Lets JaecooApp drive Google Maps' Android Auto projection services (the map drawn into a
@@ -13,7 +15,12 @@ import java.lang.reflect.Method;
  * calls {@link #allowed()} at the top of that check and returns early when it says true.
  * See ../JaecooApp/docs/gmaps-embed-research.md.
  *
- * Nothing here may break the app: any failure means "not allowed", and Maps' own check runs.
+ * Waze and VIETMAP LIVE have no such service: their Android Auto side is the Car App Library
+ * ({@code androidx.car.app.CarAppService}), whose handshake asks the app's HostValidator about the
+ * host. The patch asks {@link #allowedHost(Object)} too when the validator says no, so JaecooApp
+ * can act as the template host and draw the app's map Surface in a card.
+ *
+ * Nothing here may break the app: any failure means "not allowed", and the app's own check runs.
  */
 public final class ProjectionGate {
 
@@ -46,6 +53,67 @@ public final class ProjectionGate {
             }
             return false;
         }
+    }
+
+    /**
+     * True when the Car App Library {@code HostInfo} (package name + uid; R8 may rename the class
+     * and its fields, so they are found by type) names one of {@link #ALLOWED_PACKAGES} and that
+     * package really belongs to the uid.
+     */
+    public static boolean allowedHost(Object hostInfo) {
+        try {
+            if (hostInfo == null) {
+                return false;
+            }
+            String packageName = null;
+            Integer uid = null;
+            for (Field field : hostInfo.getClass().getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (field.getType() == String.class && packageName == null) {
+                    field.setAccessible(true);
+                    packageName = (String) field.get(hostInfo);
+                } else if (field.getType() == int.class && uid == null) {
+                    field.setAccessible(true);
+                    uid = field.getInt(hostInfo);
+                }
+            }
+            if (packageName == null || uid == null) {
+                return false;
+            }
+            Context context = application();
+            if (context == null) {
+                return false;
+            }
+            String[] uidPackages = context.getPackageManager().getPackagesForUid(uid);
+            boolean ok = isAllowedHost(packageName, uidPackages);
+            if (ok) {
+                Log.i(ClusterChrome.TAG, "car app host allowed " + packageName + " uid=" + uid);
+            }
+            return ok;
+        } catch (Throwable t) {
+            if (!loggedError) {
+                loggedError = true;
+                Log.w(ClusterChrome.TAG, "ProjectionGate host check failed", t);
+            }
+            return false;
+        }
+    }
+
+    /** The claimed host package must be allowed and one of the packages of the calling uid. */
+    static boolean isAllowedHost(String packageName, String[] uidPackages) {
+        if (packageName == null || uidPackages == null) {
+            return false;
+        }
+        boolean owned = false;
+        for (String pkg : uidPackages) {
+            if (packageName.equals(pkg)) {
+                owned = true;
+                break;
+            }
+        }
+        return owned && isAllowed(new String[] {packageName});
     }
 
     static boolean isAllowed(String[] packages) {

@@ -1,6 +1,6 @@
 # Waze (WazeMod 5.24.5.0)
 
-Bốn bản vá trong `patches/.../waze/`:
+Năm bản vá trong `patches/.../waze/`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
@@ -56,6 +56,26 @@ Bốn bản vá trong `patches/.../waze/`:
     language"), giống cách mod xử lý câu TTS khi chưa biết giọng. Log `ApkPatches`: `voice not loaded yet, saved voice …`.
   - Bản đầu (commit `ffdac4f`) lấy ngôn ngữ giao diện Waze (`I18n.uiTag()`) khi chưa biết giọng: sai khi giao diện tiếng
     Việt mà giọng tiếng Anh (hai cài đặt riêng trong Waze), nên trên xe vẫn nghe tiếng Việt.
+
+- **Waze car app host** (`shared/carapp/CarAppHostPatch.kt`, extension `extensions/cluster`, `ProjectionGate.allowedHost`):
+  cho JaecooApp làm host Android Auto của `com.waze.car_lib.WazeCarAppService` (exported, không khai `permission`) để
+  vẽ bản đồ Waze vào card JLauncher. Xem mục *Chiếu vào card JLauncher* bên dưới.
+
+## Chiếu vào khung bản đồ JLauncher (Android Auto, 2026-12-07)
+
+Waze và VIETMAP LIVE không có service chiếu Gearhead như Google Maps; phần Android Auto của chúng là
+Car App Library (`androidx.car.app.CarAppService`): host (Android Auto) vẽ template (thẻ rẽ, nút…), app chỉ vẽ bản đồ vào
+`Surface` host đưa (`SurfaceContainer`, quyền `androidx.car.app.ACCESS_SURFACE`).
+
+- Lúc bắt tay (`CarAppBinder.verifyHandshakeInfo`) Waze hỏi `HostValidator.isValidHost(HostInfo)` hai lần: trong
+  `isValidCallingUid` (cho từng gói của uid gọi) và với gói host tự khai. Bản vá chèn sau cả hai: khi validator trả
+  `false`, `ProjectionGate.allowedHost(hostInfo)` cho qua nếu gói là `com.example.jaecooapp` và đúng là gói của uid đó
+  (đọc field `String`/`int` của `HostInfo` theo kiểu). Host khác vẫn do Waze tự xét.
+- Kiểm tĩnh trên WazeMod 5.24.5.0 (bản 2026-10-12 ở `D:\Jaecoo`): bản vá `Applied`, log
+  `Hooked ProjectionGate.allowedHost in …CarAppBinder;->isValidCallingUid` và `…->verifyHandshakeInfo`.
+- Phía JaecooApp: `mapsprojection/CarAppProjection` làm host Car App Library khi app bản đồ đang chọn là Waze; thẻ Điều
+  hướng mở bản đồ trong khung dưới đồng hồ. Trình tự và giới hạn: mục 8 của `../JaecooApp/docs/gmaps-embed-research.md`.
+  Thử trên emulator: bắt tay và vẽ được, chưa thấy bản đồ vì Waze trên emulator chưa qua màn chào/đăng nhập lần đầu.
 
 ## Chữ ký
 
