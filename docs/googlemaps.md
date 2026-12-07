@@ -77,6 +77,7 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
 - `Google Maps head unit manifest` bỏ `android:process="com.google.android.apps.maps"` của 7 thành phần: sau khi đổi tên
   gói, chúng chạy ở tiến trình thứ hai và service chiếu đổ.
 - Maps còn cần app Android Auto (`com.google.android.projection.gearhead`, có split mật độ) được cài.
+- Thử bản vá trên emulator với 26.47.01 và 26.49.00 (cả 6 bản vá áp được, card chạy); người dùng thử card trên xe ok.
 - Chi tiết: `../JaecooApp/docs/gmaps-embed-research.md`.
 
 Làm cho app khác (cùng cách: tìm service chiếu Android Auto, bản vá cổng người gọi, host đóng vai Android Auto):
