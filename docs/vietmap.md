@@ -97,6 +97,23 @@ File xapk arm64 là bản `(1)` (có `config.arm64_v8a.apk`); bản không có `
 
 **Giữ `D:/Jaecoo/vietmap-patch/` (keystore + mật khẩu).** Ký bằng key khác thì không cài đè được.
 
+Kiểm tra tĩnh sau khi vá và kiểm tra bản mới trên APKPure:
+
+```powershell
+python -I -X utf8 tools/upstream.py verify-vietmap "D:/Jaecoo/apkpatches-out/vietmap-arm64.apk" --expect-cert 7a11cf3d
+python -I -X utf8 tools/upstream.py check --app vietmap
+```
+
+## Tự động hóa CI (`.github/workflows/auto-patch-vietmap.yml`)
+
+Workflow `Auto Patch VIETMAP LIVE` chạy trên `ubuntu-latest` theo cơ chế `workflow_dispatch` (nhận tag staging
+release `upstream-vietmap-*` chứa XAPK gốc tải từ APKPure `https://apkpure.com/vn/vietmap-live/vn.vietmap.live`
+để tránh Cloudflare chặn IP GitHub Actions), tự tải & xác thực SHA-256 của `morphe-desktop-2.3.0-all.jar`, vá qua
+`tools/patch_apk.py --force --striplibs arm64-v8a` bằng secret `VIETMAP_KEYSTORE_BASE64` + `VIETMAP_KEYSTORE_PASS`
+(alias mặc định `vietmap-patch`, chứng chỉ `7a11cf3d`), kiểm tĩnh qua `tools/upstream.py verify-vietmap`, phát hành
+Pre-release trên GitHub, upload lên Cloudflare R2 và cập nhật `vietmap-live` trong
+`JaecooServer/server/src/data/apps.json` (nhánh `beta`).
+
 ## Cài lên xe
 
 APK ra là một file (không phải xapk). Cài qua JaecooApp (Cài từ điện thoại) hoặc `adb install -r`. Lần đầu và mỗi lần cập

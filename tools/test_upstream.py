@@ -985,5 +985,226 @@ class GoogleMapsUpstreamTest(unittest.TestCase):
             self.assertEqual(upstream.main(['verify-gmaps', bad, '--dex-only']), 5)
 
 
+def _build_vietmap_test_apk(path, include_tap_call=True, include_projection_gate=True):
+    """Build a minimal APK zip whose classes.dex models MainActivity.onMethodCall and CarAppBinder."""
+    strings = sorted([
+        'Landroid/content/Context;',
+        'Landroidx/car/app/CarAppBinder;',
+        'Lapp/jaecoo/extension/cluster/ProjectionGate;',
+        'Lcom/example/jaecooapp/vietmaptap/VietmapTap;',
+        'Ljava/lang/Object;',
+        'Lvn/vietmap/live/MainActivity;',
+        'V',
+        'VLL',
+        'Z',
+        'ZL',
+        'allowedHost',
+        'onCall',
+        'onHandshakeCompleted',
+        'onMethodCall',
+    ], key=lambda s: s.encode('utf-16-be'))
+    s_idx = {s: i for i, s in enumerate(strings)}
+
+    types = [
+        'Ljava/lang/Object;',
+        'V',
+        'Z',
+        'Landroid/content/Context;',
+        'Lvn/vietmap/live/MainActivity;',
+        'Lcom/example/jaecooapp/vietmaptap/VietmapTap;',
+        'Landroidx/car/app/CarAppBinder;',
+        'Lapp/jaecoo/extension/cluster/ProjectionGate;',
+    ]
+    t_idx = {t: i for i, t in enumerate(types)}
+
+    buf = bytearray(0x70)
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    p_ctx_obj = len(buf)
+    buf.extend(struct.pack('<IHH', 2, t_idx['Landroid/content/Context;'], t_idx['Ljava/lang/Object;']))
+    align4()
+
+    p_obj_obj = len(buf)
+    buf.extend(struct.pack('<IHH', 2, t_idx['Ljava/lang/Object;'], t_idx['Ljava/lang/Object;']))
+    align4()
+
+    p_obj = len(buf)
+    buf.extend(struct.pack('<IH', 1, t_idx['Ljava/lang/Object;']))
+    align4()
+
+    str_off = len(buf)
+    buf.extend(b'\x00' * (4 * len(strings)))
+
+    type_off = len(buf)
+    for t in types:
+        buf.extend(struct.pack('<I', s_idx[t]))
+
+    proto_off = len(buf)
+    protos = [
+        (s_idx['V'], t_idx['V'], 0),            # 0: ()V
+        (s_idx['VLL'], t_idx['V'], p_ctx_obj),  # 1: (Landroid/content/Context;Ljava/lang/Object;)V
+        (s_idx['VLL'], t_idx['V'], p_obj_obj),  # 2: (Ljava/lang/Object;Ljava/lang/Object;)V
+        (s_idx['ZL'], t_idx['Z'], p_obj),       # 3: (Ljava/lang/Object;)Z
+    ]
+    for shorty, ret, params_off in protos:
+        buf.extend(struct.pack('<III', shorty, ret, params_off))
+
+    methods = [
+        # 0: VietmapTap->onCall(Context, Object)V
+        (t_idx['Lcom/example/jaecooapp/vietmaptap/VietmapTap;'], 1, s_idx['onCall']),
+        # 1: ProjectionGate->allowedHost(Object)Z
+        (t_idx['Lapp/jaecoo/extension/cluster/ProjectionGate;'], 3, s_idx['allowedHost']),
+        # 2: MainActivity->onMethodCall(Object, Object)V
+        (t_idx['Lvn/vietmap/live/MainActivity;'], 2, s_idx['onMethodCall']),
+        # 3: CarAppBinder->onHandshakeCompleted()V
+        (t_idx['Landroidx/car/app/CarAppBinder;'], 0, s_idx['onHandshakeCompleted']),
+    ]
+    meth_off = len(buf)
+    for cls_i, proto_i, name_i in methods:
+        buf.extend(struct.pack('<HHI', cls_i, proto_i, name_i))
+
+    cls_off = len(buf)
+    buf.extend(b'\x00' * (32 * 2))
+
+    for i, s in enumerate(strings):
+        struct.pack_into('<I', buf, str_off + 4 * i, len(buf))
+        raw = s.encode('utf-8')
+        buf.extend(_uleb(len(s)) + raw + b'\x00')
+
+    align4()
+    code_on_method = len(buf)
+    insns_m = bytearray()
+    if include_tap_call:
+        insns_m.extend(struct.pack('<HHH', 0x2071, 0, 0x0010))  # invoke-static {v0, v1}, VietmapTap->onCall
+    insns_m.extend(struct.pack('<H', 0x000E))
+    buf.extend(struct.pack('<HHHHII', 3, 3, 2, 0, 0, len(insns_m) // 2) + insns_m)
+
+    align4()
+    code_binder = len(buf)
+    insns_b = bytearray()
+    if include_projection_gate:
+        insns_b.extend(struct.pack('<HHH', 0x1071, 1, 0x0000))  # invoke-static {v0}, ProjectionGate->allowedHost
+    insns_b.extend(struct.pack('<H', 0x000E))
+    buf.extend(struct.pack('<HHHHII', 2, 1, 1, 0, 0, len(insns_b) // 2) + insns_b)
+
+    class_specs = [
+        (t_idx['Lvn/vietmap/live/MainActivity;'], 2, code_on_method),
+        (t_idx['Landroidx/car/app/CarAppBinder;'], 3, code_binder),
+    ]
+    for ci, (cls_type, meth_idx, code_off) in enumerate(class_specs):
+        cd_off = len(buf)
+        buf.extend(_uleb(0) + _uleb(0) + _uleb(0) + _uleb(1))
+        buf.extend(_uleb(meth_idx) + _uleb(0x0001) + _uleb(code_off))
+        struct.pack_into(
+            '<8I', buf, cls_off + 32 * ci,
+            cls_type, 0x0001, t_idx['Ljava/lang/Object;'], 0, 0xFFFFFFFF, 0, cd_off, 0,
+        )
+
+    file_size = len(buf)
+    buf[0:8] = b'dex\n035\x00'
+    struct.pack_into('<I', buf, 32, file_size)
+    struct.pack_into('<I', buf, 36, 0x70)
+    struct.pack_into('<I', buf, 40, 0x12345678)
+    struct.pack_into('<II', buf, 56, len(strings), str_off)
+    struct.pack_into('<II', buf, 64, len(types), type_off)
+    struct.pack_into('<II', buf, 72, len(protos), proto_off)
+    struct.pack_into('<II', buf, 88, len(methods), meth_off)
+    struct.pack_into('<II', buf, 96, len(class_specs), cls_off)
+
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('classes.dex', bytes(buf))
+
+
+class VietmapUpstreamTest(unittest.TestCase):
+    SAMPLE_LOCATION = (
+        'https://data.winudf.com/XAPK/dm4udmlldG1hcC5saXZlXzE3OTQxNDI3MF9mNzQ0ZGE4NQ'
+        '?_p=dm4udmlldG1hcC5saXZl&filename=VIETMAP+LIVE+-+MiMi+AI_3.4.5_APKPure.xapk'
+        '&full_size=177804500&is_hot=true&package_name=vn.vietmap.live&source=web'
+    )
+
+    def test_parse_apkpure_redirect_vietmap(self):
+        meta = upstream.parse_apkpure_redirect(
+            self.SAMPLE_LOCATION,
+            package_name=upstream.VIETMAP_PACKAGE,
+            source_url=upstream.APKPURE_VIETMAP_DOWNLOAD_URL,
+            app='vietmap',
+        )
+        self.assertEqual(meta['app'], 'vietmap')
+        self.assertEqual(meta['package_name'], 'vn.vietmap.live')
+        self.assertEqual(meta['version_name'], '3.4.5')
+        self.assertEqual(meta['version_code'], '179414270')
+        self.assertEqual(meta['build_id'], '179414270-f744da85')
+        self.assertEqual(meta['apk_size_bytes'], 177804500)
+        self.assertEqual(meta['release_tag'], 'vietmap-3.4.5-179414270')
+        self.assertEqual(meta['out_filename'], 'VIETMAP_LIVE_3.4.5-jaecoo-patched.apk')
+
+    def test_fetch_redirect_and_check_vietmap(self):
+        sample_loc = self.SAMPLE_LOCATION
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(302)
+                self.send_header('Location', sample_loc)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f'http://127.0.0.1:{srv.server_address[1]}/b/XAPK/vn.vietmap.live?version=latest'
+            with tempfile.TemporaryDirectory() as tmp:
+                out_json = os.path.join(tmp, 'meta.json')
+                rc = upstream.main([
+                    'check', '--app', 'vietmap',
+                    '--page-url', url,
+                    '--known-tag', 'vietmap-3.4.5-179414270',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta = json.load(f)
+                self.assertFalse(meta['has_update'])
+                self.assertEqual(meta['version_name'], '3.4.5')
+
+                rc2 = upstream.main([
+                    'check', '--app', 'vietmap',
+                    '--page-url', url,
+                    '--known-tag', 'vietmap-3.4.4-179327630',
+                    '--json-out', out_json,
+                ])
+                self.assertEqual(rc2, 0)
+                with open(out_json, encoding='utf-8') as f:
+                    meta2 = json.load(f)
+                self.assertTrue(meta2['has_update'])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_verify_vietmap_dex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = os.path.join(tmp, 'good.apk')
+            _build_vietmap_test_apk(good, include_tap_call=True, include_projection_gate=True)
+            self.assertEqual(upstream.verify_vietmap_dex(good), [])
+            self.assertEqual(upstream.main(['verify-vietmap', good, '--dex-only']), 0)
+
+            bad_tap = os.path.join(tmp, 'bad_tap.apk')
+            _build_vietmap_test_apk(bad_tap, include_tap_call=False, include_projection_gate=True)
+            problems_tap = upstream.verify_vietmap_dex(bad_tap)
+            self.assertTrue(any('VietmapTap' in p for p in problems_tap), problems_tap)
+            self.assertEqual(upstream.main(['verify-vietmap', bad_tap, '--dex-only']), 5)
+
+            bad_gate = os.path.join(tmp, 'bad_gate.apk')
+            _build_vietmap_test_apk(bad_gate, include_tap_call=True, include_projection_gate=False)
+            problems_gate = upstream.verify_vietmap_dex(bad_gate)
+            self.assertTrue(any('ProjectionGate' in p for p in problems_gate), problems_gate)
+            self.assertEqual(upstream.main(['verify-vietmap', bad_gate, '--dex-only']), 5)
+
+
 if __name__ == '__main__':
     unittest.main()

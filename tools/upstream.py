@@ -4,15 +4,18 @@ Supports:
   - WazeMod (`--app waze`, https://wazemod.io.vn/#download)
   - ChatGPT (`--app chatgpt`, APKPure XAPK redirect endpoint)
   - Google Maps (`--app gmaps`, APKPure APK redirect endpoint)
+  - VIETMAP LIVE (`--app vietmap`, APKPure XAPK redirect endpoint)
 
 Subcommands:
   python -I -X utf8 tools/upstream.py check --app waze [--known-id <id>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app chatgpt [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app gmaps [--known-tag <tag>] [--github-output <file>]
+  python -I -X utf8 tools/upstream.py check --app vietmap [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py download --url <url> [--fallback-url <url>] --sha256 <hex> --out <apk>
   python -I -X utf8 tools/upstream.py verify-waze <patched.apk> [--expect-cert ad0c2d82]
   python -I -X utf8 tools/upstream.py verify-chatgpt <patched.xapk> [--expect-cert ad891c27]
   python -I -X utf8 tools/upstream.py verify-gmaps <patched.apk> [--expect-cert 69c93cdd]
+  python -I -X utf8 tools/upstream.py verify-vietmap <patched.apk> [--expect-cert 7a11cf3d]
 """
 import argparse
 import base64
@@ -54,6 +57,14 @@ GMAPS_EXPECTED_RESOURCE_IDS = (
     'layers_fab_button',
     'footer_container',
 )
+APKPURE_VIETMAP_DOWNLOAD_URL = 'https://d.apkpure.com/b/XAPK/vn.vietmap.live?version=latest'
+VIETMAP_PACKAGE = 'vn.vietmap.live'
+VIETMAP_EXPECTED_MIN_SDK = 30
+VIETMAP_MAIN_ACTIVITY_METHOD_PREFIX = 'Lvn/vietmap/live/MainActivity;->onMethodCall('
+VIETMAP_TAP_CALL = 'Lcom/example/jaecooapp/vietmaptap/VietmapTap;->onCall(Landroid/content/Context;Ljava/lang/Object;)V'
+VIETMAP_CAR_APP_BINDER_PREFIX = 'Landroidx/car/app/CarAppBinder;->'
+VIETMAP_PROJECTION_GATE_CALL = 'Lapp/jaecoo/extension/cluster/ProjectionGate;->allowedHost(Ljava/lang/Object;)Z'
+VIETMAP_QUERIES_PACKAGE = 'com.example.jaecooapp'
 VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
 SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'
 SAFE_VIBRATOR_CALL_PREFIX = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;->'
@@ -252,7 +263,7 @@ def parse_apkpure_redirect(
     source_url=APKPURE_CHATGPT_DOWNLOAD_URL,
     app=None,
 ):
-    """Parse APKPure's 302 Location URL (ChatGPT or Google Maps) into normalized upstream metadata."""
+    """Parse APKPure's 302 Location URL (ChatGPT, Google Maps, or VIETMAP LIVE) into normalized upstream metadata."""
     parsed = urllib.parse.urlparse(location_url)
     qs = urllib.parse.parse_qs(parsed.query)
     pkg = (qs.get('package_name') or [''])[0].strip()
@@ -281,12 +292,25 @@ def parse_apkpure_redirect(
     slug = _sanitize_slug(ver_name)
     safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver_name)
 
-    app_id = app or ('gmaps' if package_name == GMAPS_UPSTREAM_PACKAGE else 'chatgpt')
+    if app:
+        app_id = app
+    elif package_name == GMAPS_UPSTREAM_PACKAGE:
+        app_id = 'gmaps'
+    elif package_name == VIETMAP_PACKAGE:
+        app_id = 'vietmap'
+    else:
+        app_id = 'chatgpt'
+
     if app_id == 'gmaps':
         title = f'Google Maps {ver_name}'
         release_tag = f'gmaps-{slug}-{version_code}' if version_code else f'gmaps-{slug}'
         out_filename = f'GoogleMaps_{safe_ver}-jaecoo-patched.apk'
         default_build_name = f'Google Maps {ver_name}'
+    elif app_id == 'vietmap':
+        title = f'VIETMAP LIVE {ver_name}'
+        release_tag = f'vietmap-{slug}-{version_code}' if version_code else f'vietmap-{slug}'
+        out_filename = f'VIETMAP_LIVE_{safe_ver}-jaecoo-patched.apk'
+        default_build_name = f'VIETMAP LIVE {ver_name}'
     else:
         title = f'ChatGPT {ver_name}'
         release_tag = f'chatgpt-{slug}-{version_code}' if version_code else f'chatgpt-{slug}'
@@ -607,6 +631,45 @@ def verify_gmaps_dex(apk_path):
     return problems
 
 
+def verify_vietmap_dex(apk_path):
+    """Inspect classes*.dex inside a patched VIETMAP LIVE APK for VietmapTap and CarAppHost hooks."""
+    dex_names = []
+    found_on_method_call = False
+    found_tap_call = False
+    found_car_app_binder = False
+    found_projection_gate = False
+
+    with zipfile.ZipFile(apk_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not re.fullmatch(r'classes\d*\.dex', name):
+                continue
+            dex_names.append(name)
+            d = dex_mod.Dex(zf.read(name))
+            for mi, code in d.methods():
+                sig = d.meth(mi)
+                if sig.startswith(VIETMAP_MAIN_ACTIVITY_METHOD_PREFIX) and sig.endswith(')V'):
+                    found_on_method_call = True
+                    if VIETMAP_TAP_CALL in _method_calls_in_code(d, code):
+                        found_tap_call = True
+                elif sig.startswith(VIETMAP_CAR_APP_BINDER_PREFIX):
+                    found_car_app_binder = True
+                    if VIETMAP_PROJECTION_GATE_CALL in _method_calls_in_code(d, code):
+                        found_projection_gate = True
+
+    problems = []
+    if not dex_names:
+        return ['no classes*.dex found in APK']
+    if not found_on_method_call:
+        problems.append(f'missing method {VIETMAP_MAIN_ACTIVITY_METHOD_PREFIX}...)V')
+    elif not found_tap_call:
+        problems.append(f'MainActivity.onMethodCall missing call to {VIETMAP_TAP_CALL}')
+    if not found_car_app_binder:
+        problems.append(f'missing class methods for {VIETMAP_CAR_APP_BINDER_PREFIX}')
+    elif not found_projection_gate:
+        problems.append(f'CarAppBinder missing call to {VIETMAP_PROJECTION_GATE_CALL}')
+    return problems
+
+
 def _write_github_output(path, mapping):
     if not path:
         return
@@ -643,6 +706,10 @@ def _cmd_check(args):
         source_url = args.page_url or APKPURE_GMAPS_DOWNLOAD_URL
         loc = fetch_redirect_location(source_url)
         meta = parse_apkpure_redirect(loc, package_name=GMAPS_UPSTREAM_PACKAGE, source_url=source_url, app='gmaps')
+    elif args.app == 'vietmap':
+        source_url = args.page_url or APKPURE_VIETMAP_DOWNLOAD_URL
+        loc = fetch_redirect_location(source_url)
+        meta = parse_apkpure_redirect(loc, package_name=VIETMAP_PACKAGE, source_url=source_url, app='vietmap')
     else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)
         return 2
@@ -1051,6 +1118,84 @@ def _cmd_verify_gmaps(args):
     return 0
 
 
+def _cmd_verify_vietmap(args):
+    if not os.path.isfile(args.apk):
+        print(f'Missing APK: {args.apk}', file=sys.stderr)
+        return 2
+    problems = verify_vietmap_dex(args.apk)
+    patched_sha = _file_sha256(args.apk)
+    patched_size = os.path.getsize(args.apk)
+    report = {
+        'apk': args.apk,
+        'patched_sha256': patched_sha,
+        'patched_size_bytes': patched_size,
+        'dex_ok': not problems,
+        'problems': list(problems),
+    }
+
+    if not args.dex_only:
+        tools, java = pb._build_tools(), pb._java()
+        aapt2 = pb._exe(tools, 'aapt2')
+        signer = os.path.join(tools, 'lib', 'apksigner.jar')
+        certs = pb._run([java, '-jar', signer, 'verify', '--print-certs', args.apk], 'apksigner verify')
+        digest_m = re.search(r'certificate SHA-256 digest: ([0-9a-f]+)', certs)
+        cert_sha = digest_m.group(1) if digest_m else ''
+        badging = pb._run([aapt2, 'dump', 'badging', args.apk], 'aapt2 badging')
+        pkg_m = re.search(
+            r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'",
+            badging,
+        )
+        pkg, ver_code, ver_name = pkg_m.groups() if pkg_m else ('', '', '')
+        if pkg != VIETMAP_PACKAGE:
+            problems.append(f'unexpected package name {pkg!r} (expected {VIETMAP_PACKAGE})')
+        if args.expect_cert and not pb.cert_matches(cert_sha, args.expect_cert):
+            problems.append(f'certificate SHA-256 {cert_sha} does not match expected prefix {args.expect_cert}')
+
+        apk_min_sdk = pb.read_min_sdk(pb._manifest_of(args.apk))
+        if apk_min_sdk is not None and apk_min_sdk > VIETMAP_EXPECTED_MIN_SDK:
+            problems.append(
+                f'minSdkVersion is {apk_min_sdk} (expected <= {VIETMAP_EXPECTED_MIN_SDK})'
+            )
+
+        manifest_tree = pb._run(
+            [aapt2, 'dump', 'xmltree', args.apk, '--file', 'AndroidManifest.xml'],
+            'aapt2 xmltree AndroidManifest.xml',
+        )
+        if not re.search(
+            r'android:name\([^)]+\)="' + re.escape(VIETMAP_QUERIES_PACKAGE) + r'"',
+            manifest_tree,
+        ):
+            problems.append(
+                f'AndroidManifest.xml missing <queries> package {VIETMAP_QUERIES_PACKAGE}'
+            )
+
+        report.update({
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk,
+            'cert_sha256': cert_sha,
+            'problems': problems,
+        })
+        _write_github_output(args.github_output, {
+            'patched_sha256': patched_sha,
+            'patched_size_bytes': patched_size,
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk if apk_min_sdk is not None else '',
+            'cert_sha256': cert_sha,
+        })
+
+    _write_json(args.json_out, report)
+    if problems:
+        for p in problems:
+            print(f'VERIFY ERROR: {p}', file=sys.stderr)
+        return 5
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
 def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
     """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
     if size_bytes <= 0:
@@ -1119,7 +1264,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p_check = sub.add_parser('check', help='check upstream page for a newer APK release')
-    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps'])
+    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps', 'vietmap'])
     p_check.add_argument('--page-url', default='')
     p_check.add_argument('--channel', default='stable')
     p_check.add_argument('--max-min-android', type=int, default=HEAD_UNIT_ANDROID)
@@ -1162,6 +1307,13 @@ def main(argv=None):
     p_vg.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vg.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vv = sub.add_parser('verify-vietmap', help='verify bytecode, manifest queries, and signature of a patched VIETMAP LIVE APK')
+    p_vv.add_argument('apk', help='patched VIETMAP LIVE APK path')
+    p_vv.add_argument('--expect-cert', default='', help='expected signing certificate SHA-256 prefix')
+    p_vv.add_argument('--dex-only', action='store_true', help='skip aapt2/apksigner checks')
+    p_vv.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
+    p_vv.add_argument('--json-out', help='write verification report JSON to file')
+
     p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
     p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
     p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
@@ -1183,6 +1335,8 @@ def main(argv=None):
         return _cmd_verify_chatgpt(args)
     if args.cmd == 'verify-gmaps':
         return _cmd_verify_gmaps(args)
+    if args.cmd == 'verify-vietmap':
+        return _cmd_verify_vietmap(args)
     if args.cmd == 'update-apps-json':
         return _cmd_update_apps_json(args)
     return 2
