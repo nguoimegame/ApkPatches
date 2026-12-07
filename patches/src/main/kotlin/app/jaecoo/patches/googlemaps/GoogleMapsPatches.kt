@@ -4,12 +4,15 @@ import app.jaecoo.patches.shared.Constants.COMPATIBILITY_GOOGLE_MAPS
 import app.jaecoo.patches.shared.cluster.clusterChromePatch
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
+import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.smali.ExternalLabel
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -33,10 +36,18 @@ private val MAPS_HIDDEN_IDS = listOf(
     "footer_container",
 )
 
+/** Stock Maps' package name, which some components also name as their process. */
+private const val STOCK_MAPS_PROCESS = "com.google.android.apps.maps"
+
 /**
  * Removes `android:sharedUserId` / `android:sharedUserMaxSdkVersion` (which conflict with any
  * preinstalled stock Maps on Android <= 12) and sets `android:gwpAsanMode="never"` (GWP-ASan
  * triggers SIGSEGV in libandroid_runtime Binder init on Android 11 head units and emulators).
+ *
+ * Also drops `android:process="com.google.android.apps.maps"`: in stock Maps that is the main
+ * process, but once the package is renamed (microG patch) it becomes a second process, where
+ * Maps builds only its light startup graph and the Android Auto projection services crash
+ * (ClassCastException in the car activity's dependency lookup).
  */
 internal fun patchGoogleMapsManifest(manifest: Document) {
     val root = manifest.documentElement
@@ -45,6 +56,14 @@ internal fun patchGoogleMapsManifest(manifest: Document) {
     val application = root.getElementsByTagName("application").item(0) as? Element
         ?: throw PatchException("No <application> in the decoded manifest")
     application.setAttribute("android:gwpAsanMode", "never")
+
+    val components = application.childNodes
+    for (i in 0 until components.length) {
+        val component = components.item(i) as? Element ?: continue
+        if (component.getAttribute("android:process") == STOCK_MAPS_PROCESS) {
+            component.removeAttribute("android:process")
+        }
+    }
 }
 
 @Suppress("unused")
@@ -188,6 +207,53 @@ val googleMapsHdpiDensityPatch = patch(
             """.trimIndent(),
         )
         logger.info("Hooked hdpi DensityOverride.wrap in $targetClass->attachBaseContext (v$ctxReg)")
+    }
+}
+
+/**
+ * Maps' Android Auto projection services (`GmmCarProjectionService`,
+ * `WidescreenWidgetLimitedGmmCarProjectionService`…) draw the car UI into a Surface the caller
+ * hands over. Before every call they check the caller: signed by Google, or holding
+ * CAPTURE_VIDEO_OUTPUT. This lets JaecooApp through as well (`ProjectionGate.allowed()`), so a
+ * JLauncher card can show Maps. See ../JaecooApp/docs/gmaps-embed-research.md.
+ */
+@Suppress("unused")
+val googleMapsProjectionCallerPatch = patch(
+    name = "Google Maps projection caller",
+    description = "Let JaecooApp use Maps' Android Auto projection services to show the map in a card.",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
+
+    extendWith("extensions/cluster.mpe")
+
+    execute {
+        val method = Fingerprint(
+            returnType = "V",
+            parameters = listOf(),
+            strings = listOf(
+                "projection client manager does not have permission:android.permission.CAPTURE_VIDEO_OUTPUT pid:",
+            ),
+        ).method
+        val implementation = method.implementation
+            ?: throw PatchException("Projection caller check has no implementation")
+        // v0 must be a local, not the `this` parameter: the check is an instance method.
+        val parameterRegisters = 1 + method.parameterTypes.size
+        if (implementation.registerCount <= parameterRegisters) {
+            throw PatchException("No free register in ${method.definingClass}->${method.name}")
+        }
+
+        method.addInstructionsWithLabels(
+            0,
+            """
+                invoke-static {}, Lapp/jaecoo/extension/cluster/ProjectionGate;->allowed()Z
+                move-result v0
+                if-eqz v0, :maps_check
+                return-void
+            """.trimIndent(),
+            ExternalLabel("maps_check", method.getInstruction(0)),
+        )
+        logger.info("Hooked ProjectionGate.allowed in ${method.definingClass}->${method.name}")
     }
 }
 

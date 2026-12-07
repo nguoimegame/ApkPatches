@@ -55,6 +55,27 @@ class GoogleMapsPatchesTest {
     }
 
     @Test
+    fun `moves components pinned to the stock package process into the main process`() {
+        val doc = parse(
+            """
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+                package="app.morphe.android.apps.maps">
+                <application>
+                    <service android:name="Car" android:process="com.google.android.apps.maps" />
+                    <service android:name="Learning" android:process=":learning_bg" />
+                </application>
+            </manifest>
+            """.trimIndent(),
+        )
+
+        patchGoogleMapsManifest(doc)
+
+        val services = doc.documentElement.getElementsByTagName("service")
+        assertFalse((services.item(0) as Element).hasAttribute("android:process"))
+        assertEquals(":learning_bg", (services.item(1) as Element).getAttribute("android:process"))
+    }
+
+    @Test
     fun `throws when manifest has no application element`() {
         val doc = parse("""<manifest package="com.google.android.apps.maps" />""")
         assertThrows(PatchException::class.java) { patchGoogleMapsManifest(doc) }

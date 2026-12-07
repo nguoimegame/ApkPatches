@@ -69,3 +69,16 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
   - **Chưa thử thực tế trên xe.**
 - **26.38.01.980791571** (2026-11-26): Emulator Pixel_8 xác nhận bản vá chạy (log `cluster chrome installed`).
 - Lần đầu cài bản này không cần gỡ nếu dùng đúng `gmaps-morphe.keystore`.
+
+## Chiếu vào card JLauncher (2026-12-07, đã chạy tốt trên xe)
+
+- `Google Maps projection caller`: chèn `ProjectionGate.allowed()` đầu hàm kiểm người gọi của service chiếu Android Auto
+  (tìm bằng chuỗi `projection client manager does not have permission:...`), cho `com.example.jaecooapp` dùng.
+- `Google Maps head unit manifest` bỏ `android:process="com.google.android.apps.maps"` của 7 thành phần: sau khi đổi tên
+  gói, chúng chạy ở tiến trình thứ hai và service chiếu đổ.
+- Maps còn cần app Android Auto (`com.google.android.projection.gearhead`, có split mật độ) được cài.
+- Chi tiết: `../JaecooApp/docs/gmaps-embed-research.md`.
+
+Làm cho app khác (cùng cách: tìm service chiếu Android Auto, bản vá cổng người gọi, host đóng vai Android Auto):
+xem mục 7 của `../JaecooApp/docs/gmaps-embed-research.md`. `ProjectionGate` dùng chung được, chỉ cần chèn
+`ProjectionGate.allowed()` vào hàm kiểm người gọi của app đó.
