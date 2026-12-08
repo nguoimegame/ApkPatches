@@ -1,0 +1,79 @@
+package app.jaecoo.extension.youtube;
+
+import static app.jaecoo.extension.youtube.EmbedContract.SURFACE_CARD;
+import static app.jaecoo.extension.youtube.EmbedContract.SURFACE_PANEL;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class VideoRouteTest {
+
+    private static VideoRoute playingInCard() {
+        VideoRoute route = new VideoRoute();
+        route.attached(SURFACE_CARD);
+        route.playing(true);
+        return route;
+    }
+
+    @Test
+    public void playingWithPanelClosedDrawsInTheCard() {
+        VideoRoute route = playingInCard();
+        assertEquals(SURFACE_CARD, route.target());
+        assertFalse(route.cardShowsList());
+        assertFalse(route.shouldPause());
+    }
+
+    @Test
+    public void openingThePanelBeforeItIsAttachedWaitsWithoutPausing() {
+        VideoRoute route = playingInCard();
+        route.panelOpen(true);
+        assertEquals(-1, route.target());
+        assertTrue(route.cardShowsList());
+        assertFalse(route.shouldPause());
+        route.attached(SURFACE_PANEL);
+        assertEquals(SURFACE_PANEL, route.target());
+    }
+
+    @Test
+    public void cardLeavingWhilePanelOpenKeepsThePanel() {
+        VideoRoute route = playingInCard();
+        route.panelOpen(true);
+        route.attached(SURFACE_PANEL);
+        route.detached(SURFACE_CARD);
+        assertEquals(SURFACE_PANEL, route.target());
+        assertFalse(route.shouldPause());
+    }
+
+    @Test
+    public void closingThePanelWithTheCardGonePauses() {
+        VideoRoute route = playingInCard();
+        route.panelOpen(true);
+        route.attached(SURFACE_PANEL);
+        route.detached(SURFACE_CARD);
+        route.panelOpen(false);
+        route.detached(SURFACE_PANEL);
+        assertEquals(-1, route.target());
+        assertTrue(route.shouldPause());
+    }
+
+    @Test
+    public void collapsingBringsTheVideoBackToTheCard() {
+        VideoRoute route = playingInCard();
+        route.panelOpen(true);
+        route.attached(SURFACE_PANEL);
+        route.panelOpen(false);
+        assertEquals(SURFACE_CARD, route.target());
+        assertFalse(route.cardShowsList());
+    }
+
+    @Test
+    public void noVideoShowsTheListAndNeverPauses() {
+        VideoRoute route = playingInCard();
+        route.playing(false);
+        assertTrue(route.cardShowsList());
+        route.detached(SURFACE_CARD);
+        assertFalse(route.shouldPause());
+    }
+}
