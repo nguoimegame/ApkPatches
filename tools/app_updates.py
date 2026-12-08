@@ -10,8 +10,6 @@ Sources:
   morphe-youtube-music    https://vanced.to/morphe-youtube-music
   litube                  https://github.com/HydeYYHH/Litube/releases (latest, app-release.apk)
 
-morphe-youtube is left out: .github/workflows/auto-patch-youtube.yml publishes our patched build.
-
 vanced.to pages name the primary build in `data-dl=primary` links (with `data-dl-arch`) and in
 JSON-LD; the APK itself is a GitHub release asset of vancedto/vanced.to, whose API gives the size
 and SHA-256 digest. With --verify-download the APK is downloaded once, its SHA-256 is checked and
@@ -54,7 +52,6 @@ SOURCES = {
                'asset_re': r'^microg-.+-icon-arm64-v8a\.apk$'},
     'revanced-youtube': {'kind': 'vanced', 'slug': 'youtube-revanced'},
     'revanced-youtube-music': {'kind': 'vanced', 'slug': 'revanced-youtube-music'},
-    # morphe-youtube is not synced: auto-patch-youtube.yml publishes our patched build of it.
     'morphe-youtube-music': {'kind': 'vanced', 'slug': 'morphe-youtube-music'},
     'litube': {'kind': 'github', 'repo': 'HydeYYHH/Litube', 'asset': 'app-release.apk'},
 }

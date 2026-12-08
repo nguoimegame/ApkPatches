@@ -5,7 +5,6 @@ name: Sync Store Apps
 # upload lên R2. Xem tools/app_updates.py.
 #   microg                                                                         <- MorpheApp/MicroG-RE
 #   revanced-youtube, revanced-youtube-music, morphe-youtube-music  <- vanced.to
-#   (morphe-youtube không đồng bộ ở đây: auto-patch-youtube.yml vá rồi đăng bản của mình)
 #   litube                                                                         <- HydeYYHH/Litube
 
 on:
