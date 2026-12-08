@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.SurfaceView;
 import android.view.View;
@@ -94,7 +95,7 @@ final class CardUi {
             final int index = i;
             TextView t = new TextView(context);
             t.setText(i == 0 ? theme.t("Trang chủ", "Home") : theme.t("Kênh đăng ký", "Subscriptions"));
-            t.setTextSize(14);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
             t.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
             t.setOnClickListener(v -> selectTab(index));
             t.setOnLongClickListener(longPress);
@@ -105,7 +106,7 @@ final class CardUi {
         tabs.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         refresh = new TextView(context);
         refresh.setText("⟳");
-        refresh.setTextSize(18);
+        refresh.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(18));
         refresh.setPadding(theme.dp(12), 0, theme.dp(8), 0);
         refresh.setContentDescription(theme.t("Làm mới", "Refresh"));
         refresh.setOnClickListener(v -> load(true));
@@ -136,7 +137,7 @@ final class CardUi {
         spinner = new ProgressBar(context, null, android.R.attr.progressBarStyleSmall);
         listFrame.addView(spinner, new FrameLayout.LayoutParams(theme.dp(20), theme.dp(20), Gravity.TOP | Gravity.END));
         message = new TextView(context);
-        message.setTextSize(14);
+        message.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
         message.setGravity(Gravity.CENTER);
         message.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
         listFrame.addView(message, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -152,7 +153,7 @@ final class CardUi {
         playerPane.addView(touch, new FrameLayout.LayoutParams(-1, -1));
         back = new TextView(context);
         back.setText(theme.t("← Danh sách", "← List"));
-        back.setTextSize(13);
+        back.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(13));
         back.setTextColor(Color.WHITE);
         back.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
         GradientDrawable pill = new GradientDrawable();
@@ -420,11 +421,11 @@ final class CardUi {
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setPadding(theme.dp(10), 0, 0, 0);
             title = new TextView(context);
-            title.setTextSize(14);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             meta = new TextView(context);
-            meta.setTextSize(12);
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(12));
             meta.setSingleLine(true);
             meta.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(title);

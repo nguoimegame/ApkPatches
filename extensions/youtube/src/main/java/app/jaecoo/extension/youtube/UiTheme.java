@@ -12,6 +12,8 @@ final class UiTheme {
     private static final int DEFAULT_BG = 0xFF1C1C1E;
     private static final int DEFAULT_TEXT = 0xFFFFFFFF;
     private static final int DEFAULT_ACCENT = 0xFFFF3040;
+    private static final float MIN_SCALE = 0.75f;
+    private static final float MAX_SCALE = 2f;
 
     final boolean night;
     final int background;
@@ -20,8 +22,10 @@ final class UiTheme {
     final int accent;
     final boolean vietnamese;
     final float density;
+    /** The host's text size over ours: every size of the embedded UI is multiplied by it. */
+    final float scale;
 
-    private UiTheme(boolean night, int background, int text, int accent, boolean vietnamese, float density) {
+    private UiTheme(boolean night, int background, int text, int accent, boolean vietnamese, float density, float scale) {
         this.night = night;
         this.background = background;
         this.text = text;
@@ -29,6 +33,7 @@ final class UiTheme {
         this.accent = accent;
         this.vietnamese = vietnamese;
         this.density = density;
+        this.scale = scale;
     }
 
     static UiTheme from(Bundle config, float density) {
@@ -40,11 +45,25 @@ final class UiTheme {
             c.getInt(EmbedContract.CONFIG_TEXT, DEFAULT_TEXT),
             c.getInt(EmbedContract.CONFIG_ACCENT, DEFAULT_ACCENT),
             locale.startsWith("vi"),
-            density);
+            density,
+            clampScale(c.getFloat(EmbedContract.CONFIG_SCALE, 1f)));
     }
 
     int dp(float value) {
-        return Math.round(value * density);
+        return Math.round(value * density * scale);
+    }
+
+    /** A text size in pixels, for setTextSize(COMPLEX_UNIT_PX, ...). */
+    float sp(float value) {
+        return value * density * scale;
+    }
+
+    /** The host's scale, kept between 0.75 and 2; missing or broken is 1. */
+    static float clampScale(float scale) {
+        if (!(scale > 0f)) {
+            return 1f;
+        }
+        return Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
     }
 
     String t(String vi, String en) {

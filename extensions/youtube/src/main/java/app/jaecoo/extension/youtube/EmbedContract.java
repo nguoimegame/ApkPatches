@@ -27,6 +27,8 @@ public final class EmbedContract {
     public static final String CONFIG_TEXT = "text";
     public static final String CONFIG_ACCENT = "accent";
     public static final String CONFIG_LOCALE = "locale";
+    /** Optional float: the host's text size over the embedded UI's own (1 when missing). */
+    public static final String CONFIG_SCALE = "scale";
 
     /** The only package allowed to call the embed service. */
     public static final String HOST_PACKAGE = "com.example.jaecooapp";

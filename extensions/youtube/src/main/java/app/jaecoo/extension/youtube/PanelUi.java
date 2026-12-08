@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.SurfaceView;
 import android.view.View;
@@ -67,7 +68,7 @@ final class PanelUi {
         empty = new TextView(context);
         empty.setText(theme.t("Chọn một video", "Pick a video"));
         empty.setTextColor(0xB0FFFFFF);
-        empty.setTextSize(16);
+        empty.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(16));
         empty.setGravity(Gravity.CENTER);
         videoFrame.addView(empty, new FrameLayout.LayoutParams(-1, -1));
         videoFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -82,7 +83,7 @@ final class PanelUi {
         controls.setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(10));
         title = new TextView(context);
         title.setTextColor(Color.WHITE);
-        title.setTextSize(15);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(15));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         controls.addView(title);
@@ -111,7 +112,7 @@ final class PanelUi {
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         time = new TextView(context);
         time.setTextColor(0xB0FFFFFF);
-        time.setTextSize(13);
+        time.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(13));
         buttons.addView(time, new LinearLayout.LayoutParams(0, -2, 1f));
         buttons.addView(button(context, theme, "⏪ 10", v -> playback.seekBy(-SKIP_MS)));
         playPause = button(context, theme, "⏯", v -> playback.toggle());
@@ -167,7 +168,7 @@ final class PanelUi {
         TextView b = new TextView(context);
         b.setText(text);
         b.setTextColor(Color.WHITE);
-        b.setTextSize(18);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(18));
         b.setGravity(Gravity.CENTER);
         b.setMinWidth(theme.dp(64));
         b.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
