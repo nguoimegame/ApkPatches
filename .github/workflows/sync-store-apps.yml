@@ -4,7 +4,8 @@ name: Sync Store Apps
 # beta của JaecooServer. downloadUrl giữ nguyên link tải gốc của nguồn (GitHub Releases), không
 # upload lên R2. Xem tools/app_updates.py.
 #   microg                                                                         <- MorpheApp/MicroG-RE
-#   revanced-youtube, revanced-youtube-music, morphe-youtube, morphe-youtube-music  <- vanced.to
+#   revanced-youtube, revanced-youtube-music, morphe-youtube-music  <- vanced.to
+#   (morphe-youtube không đồng bộ ở đây: auto-patch-youtube.yml vá rồi đăng bản của mình)
 #   litube                                                                         <- HydeYYHH/Litube
 
 on:

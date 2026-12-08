@@ -1206,5 +1206,175 @@ class VietmapUpstreamTest(unittest.TestCase):
             self.assertEqual(upstream.main(['verify-vietmap', bad_gate, '--dex-only']), 5)
 
 
+
+def _build_members_apk(path, classes, methods, fields):
+    """APK whose classes.dex declares `classes` (descriptors) and references `methods`
+    ('Lc;->name(params)ret') and `fields` ('Lc;->name:type'); no code."""
+    import re as _re
+    msig = [_re.fullmatch(r'(L[^;]+;)->([^(]+)\(((?:\[*(?:L[^;]+;|[A-Z]))*)\)(\[*(?:L[^;]+;|[A-Z]))', m)
+            for m in methods]
+    assert all(msig), methods
+    fsig = [_re.fullmatch(r'(L[^;]+;)->([^:]+):(.+)', f) for f in fields]
+    assert all(fsig), fields
+
+    def split_params(p):
+        return _re.findall(r'\[*(?:L[^;]+;|[A-Z])', p)
+
+    types = set(classes) | {'Ljava/lang/Object;'}
+    names = set()
+    for m in msig:
+        types.update([m.group(1), m.group(4), *split_params(m.group(3))])
+        names.add(m.group(2))
+    for f in fsig:
+        types.update([f.group(1), f.group(3)])
+        names.add(f.group(2))
+    shorty = 'X'
+    strings = sorted(types | names | {shorty}, key=lambda s: s.encode('utf-16-be'))
+    s_idx = {s: i for i, s in enumerate(strings)}
+    types = sorted(types, key=lambda t: s_idx[t])
+    t_idx = {t: i for i, t in enumerate(types)}
+
+    buf = bytearray(0x70)
+
+    def align4():
+        while len(buf) % 4:
+            buf.append(0)
+
+    protos = []
+    proto_key = {}
+    for m in msig:
+        key = (m.group(3), m.group(4))
+        if key in proto_key:
+            continue
+        params = split_params(m.group(3))
+        p_off = 0
+        if params:
+            align4()
+            p_off = len(buf)
+            buf.extend(struct.pack('<I', len(params)) + b''.join(struct.pack('<H', t_idx[t]) for t in params))
+        proto_key[key] = len(protos)
+        protos.append((s_idx[shorty], t_idx[m.group(4)], p_off))
+    align4()
+
+    str_off = len(buf)
+    buf.extend(b'\x00' * (4 * len(strings)))
+    type_off = len(buf)
+    for t in types:
+        buf.extend(struct.pack('<I', s_idx[t]))
+    proto_off = len(buf)
+    for p in protos:
+        buf.extend(struct.pack('<III', *p))
+    field_off = len(buf)
+    for f in fsig:
+        buf.extend(struct.pack('<HHI', t_idx[f.group(1)], t_idx[f.group(3)], s_idx[f.group(2)]))
+    meth_off = len(buf)
+    for m in msig:
+        buf.extend(struct.pack('<HHI', t_idx[m.group(1)], proto_key[(m.group(3), m.group(4))], s_idx[m.group(2)]))
+    cls_off = len(buf)
+    for c in classes:
+        buf.extend(struct.pack('<8I', t_idx[c], 0x0001, t_idx['Ljava/lang/Object;'], 0, 0xFFFFFFFF, 0, 0, 0))
+    for i, s in enumerate(strings):
+        struct.pack_into('<I', buf, str_off + 4 * i, len(buf))
+        buf.extend(_uleb(len(s)) + s.encode('utf-8') + b'\x00')
+
+    buf[0:8] = b'dex\n035\x00'
+    struct.pack_into('<I', buf, 32, len(buf))
+    struct.pack_into('<I', buf, 36, 0x70)
+    struct.pack_into('<II', buf, 56, len(strings), str_off)
+    struct.pack_into('<II', buf, 64, len(types), type_off)
+    struct.pack_into('<II', buf, 72, len(protos), proto_off)
+    struct.pack_into('<II', buf, 80, len(fsig), field_off)
+    struct.pack_into('<II', buf, 88, len(msig), meth_off)
+    struct.pack_into('<II', buf, 96, len(classes), cls_off)
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('classes.dex', bytes(buf))
+
+
+def _youtube_members(drop=()):
+    classes = [c for c in upstream.YOUTUBE_REQUIRED_CLASSES if c not in drop]
+    methods = [m + 'V' if m.endswith(')') else m for m in upstream.YOUTUBE_REQUIRED_METHODS if m not in drop]
+    fields = [f + 'Ljava/lang/String;' for f in upstream.YOUTUBE_REQUIRED_FIELDS if f not in drop]
+    return classes, methods, fields
+
+
+class YouTubeUpstreamTest(unittest.TestCase):
+    RESOLVED = {
+        'version': '21.35.448',
+        'downloadUrl': 'https://github.com/vancedto/vanced.to/releases/download/2026-49/'
+                       'vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.4.0.apk',
+        'sizeBytes': 123456789,
+        'sha256': 'ab' * 32,
+        'source': 'https://vanced.to/morphe-youtube',
+    }
+
+    def test_check_meta_names_tag_and_output_from_version(self):
+        meta = upstream.youtube_check_meta(self.RESOLVED)
+        self.assertEqual(meta['app'], 'youtube')
+        self.assertEqual(meta['package_name'], 'app.morphe.android.youtube')
+        self.assertEqual(meta['version_name'], '21.35.448')
+        # vanced.to republishes one YouTube version with newer Morphe patches: the APK digest tells them apart.
+        self.assertEqual(meta['release_tag'], 'youtube-21.35.448-abababab')
+        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-abababab-jaecoo-patched.apk')
+        self.assertEqual(meta['build_name'],
+                         'vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.4.0.apk')
+        self.assertEqual(meta['build_id'], 'abababababab')
+        self.assertEqual(meta['download_url'], self.RESOLVED['downloadUrl'])
+        self.assertEqual(meta['fallback_url'], '')
+        self.assertEqual(meta['sha256'], 'ab' * 32)
+        self.assertEqual(meta['apk_size_bytes'], 123456789)
+
+    def test_check_meta_without_digest_uses_version_as_build_id(self):
+        meta = upstream.youtube_check_meta(dict(self.RESOLVED, sha256=''))
+        self.assertEqual(meta['build_id'], '21.35.448')
+        self.assertEqual(meta['sha256'], '')
+        self.assertEqual(meta['release_tag'], 'youtube-21.35.448')
+        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-jaecoo-patched.apk')
+
+    def test_check_youtube_skips_a_published_tag(self):
+        from unittest import mock
+        import app_updates
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(app_updates, 'resolve_vanced', return_value=dict(self.RESOLVED)) as rv:
+            out = os.path.join(tmp, 'meta.json')
+            self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', 'youtube-21.35.448-abababab',
+                                            '--json-out', out]), 0)
+            with open(out, encoding='utf-8') as f:
+                self.assertFalse(json.load(f)['has_update'])
+            self.assertEqual(rv.call_args.args[0], 'morphe-youtube')
+
+            self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', 'youtube-21.35.448-cdcdcdcd',
+                                            '--json-out', out]), 0)
+            with open(out, encoding='utf-8') as f:
+                self.assertTrue(json.load(f)['has_update'])
+
+    def test_verify_youtube_dex_accepts_complete_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'yt.apk')
+            _build_members_apk(apk, *_youtube_members())
+            self.assertEqual(upstream.verify_youtube_dex(apk), [])
+            self.assertEqual(upstream.main(['verify-youtube', apk, '--dex-only']), 0)
+
+    def test_verify_youtube_dex_flags_missing_extension_class(self):
+        svc = 'Lapp/jaecoo/extension/youtube/YouTubeEmbedService;'
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'yt.apk')
+            _build_members_apk(apk, *_youtube_members(drop=(svc,)))
+            problems = upstream.verify_youtube_dex(apk)
+            self.assertTrue(any('YouTubeEmbedService' in p for p in problems), problems)
+            self.assertEqual(upstream.main(['verify-youtube', apk, '--dex-only']), 5)
+
+    def test_verify_youtube_dex_flags_renamed_morphe_member(self):
+        fetch = 'Lapp/morphe/extension/youtube/cast/CastStreams;->fetch(Ljava/lang/String;)'
+        title = 'Lapp/morphe/extension/youtube/cast/CastStreams;->title:'
+        self.assertIn(fetch, upstream.YOUTUBE_REQUIRED_METHODS)
+        self.assertIn(title, upstream.YOUTUBE_REQUIRED_FIELDS)
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'yt.apk')
+            _build_members_apk(apk, *_youtube_members(drop=(fetch, title)))
+            problems = upstream.verify_youtube_dex(apk)
+            self.assertTrue(any('->fetch(' in p for p in problems), problems)
+            self.assertTrue(any('->title:' in p for p in problems), problems)
+
+
 if __name__ == '__main__':
     unittest.main()

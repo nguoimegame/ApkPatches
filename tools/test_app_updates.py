@@ -88,6 +88,10 @@ def _vanced_page(base, primary_links, ld_url=None):
 
 
 class ParseTest(unittest.TestCase):
+    def test_morphe_youtube_is_left_to_the_auto_patch_youtube_workflow(self):
+        # The store ships our patched YouTube Morphe; syncing would overwrite it with vanced.to's build.
+        self.assertNotIn('morphe-youtube', app_updates.SOURCES)
+
     def test_parse_vanced_page_prefers_arm64_primary(self):
         html = _vanced_page('https://github.com', [
             ('2026-48', ARMV7, '21.30.216', 'armeabi-v7a'),
@@ -226,19 +230,19 @@ class LocalHttpTest(unittest.TestCase):
 
     def test_updates_changed_entries_and_keeps_other_fields(self):
         apk = _apk('app.morphe.android.youtube', '21.30.216', 26)
-        url = self._publish_vanced('morphe-youtube', '2026-48', ARM64, apk)
+        url = self._publish_vanced('morphe-youtube-music', '2026-48', ARM64, apk)
         lite = _apk('com.hhst.litube', '4.0.1', 24)
         lite_url = self._publish_litube('v4.0.1', lite)
         microg = {'id': 'microg', 'version': '0.3.13', 'downloadUrl': 'https://example.com/m.apk'}
         self._write_apps([
             microg,
-            {'id': 'morphe-youtube', 'name': 'Morphe YouTube', 'packageName': 'app.morphe.android.youtube',
+            {'id': 'morphe-youtube-music', 'name': 'Morphe YouTube', 'packageName': 'app.morphe.android.youtube',
              'descriptions': {'vi': 'Tiếng Việt'}, 'version': '21.23.492', 'iconUrl': '/icons/y.webp',
              'downloadUrl': 'https://file.japp.cloud/old.apk', 'fileSize': '105.6 MB'},
             {'id': 'litube', 'packageName': 'com.hhst.litube', 'version': '4.0.0',
              'downloadUrl': 'https://example.com/v4.0.0/app-release.apk', 'fileSize': '8.29 MB'},
         ])
-        rc, results, msg = self._main('--app', 'morphe-youtube', '--app', 'litube')
+        rc, results, msg = self._main('--app', 'morphe-youtube-music', '--app', 'litube')
         self.assertEqual(rc, 0, results)
         apps = self._read_apps()
         self.assertEqual(apps[0], microg)
@@ -248,11 +252,11 @@ class LocalHttpTest(unittest.TestCase):
         self.assertEqual(y['fileSize'], app_updates.format_size(len(apk)))
         self.assertEqual((y['descriptions'], y['iconUrl']), ({'vi': 'Tiếng Việt'}, '/icons/y.webp'))
         self.assertEqual((apps[2]['version'], apps[2]['downloadUrl']), ('4.0.1', lite_url))
-        self.assertEqual(msg, 'chore(apps): update morphe-youtube 21.30.216, litube 4.0.1')
+        self.assertEqual(msg, 'chore(apps): update morphe-youtube-music 21.30.216, litube 4.0.1')
 
         # Second run: nothing to do, file untouched.
         before = open(self.apps_path, 'rb').read()
-        rc, results, msg = self._main('--app', 'morphe-youtube', '--app', 'litube')
+        rc, results, msg = self._main('--app', 'morphe-youtube-music', '--app', 'litube')
         self.assertEqual(rc, 0)
         self.assertEqual({r['status'] for r in results.values()}, {'unchanged'})
         self.assertEqual(msg, '')
@@ -276,16 +280,16 @@ class LocalHttpTest(unittest.TestCase):
         self.assertEqual(apps[1]['version'], '4.0.1')
 
     def test_min_sdk_above_head_unit_and_bad_digest_are_rejected(self):
-        self._publish_vanced('morphe-youtube', '2026-48', ARM64, _apk('app.morphe.android.youtube', '21.30.216', 31))
+        self._publish_vanced('morphe-youtube-music', '2026-48', ARM64, _apk('app.morphe.android.youtube', '21.30.216', 31))
         self._publish_litube('v4.0.1', _apk('com.hhst.litube', '4.0.1', 24))
         self.api['/api/repos/HydeYYHH/Litube/releases/latest']['assets'][0]['digest'] = 'sha256:' + '0' * 64
         self._write_apps([
-            {'id': 'morphe-youtube', 'packageName': 'app.morphe.android.youtube', 'version': '1', 'downloadUrl': 'x'},
+            {'id': 'morphe-youtube-music', 'packageName': 'app.morphe.android.youtube', 'version': '1', 'downloadUrl': 'x'},
             {'id': 'litube', 'packageName': 'com.hhst.litube', 'version': '4.0.0', 'downloadUrl': 'x'},
         ])
-        rc, results, _ = self._main('--app', 'morphe-youtube', '--app', 'litube')
+        rc, results, _ = self._main('--app', 'morphe-youtube-music', '--app', 'litube')
         self.assertEqual(rc, 3)
-        self.assertIn('minSdkVersion 31', results['morphe-youtube']['message'])
+        self.assertIn('minSdkVersion 31', results['morphe-youtube-music']['message'])
         self.assertIn('SHA-256 mismatch', results['litube']['message'])
         self.assertEqual([a['version'] for a in self._read_apps()], ['1', '4.0.0'])
 

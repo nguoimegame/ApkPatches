@@ -52,6 +52,16 @@ Cấu hình trong `Settings > Secrets and variables > Actions` của repo:
 - **Secret `MORPHE_PACKAGES_TOKEN` (khuyến nghị):** GitHub PAT (classic) có quyền `read:packages` để tải `morphe-patcher` từ `maven.pkg.github.com/MorpheApp/registry`.
 - **Tùy chọn nâng cao:** Secret `WAZE_KEYSTORE_PASS`, Variable `WAZE_KEYSTORE_ALIAS` (chỉ đặt nếu đổi sang JKS/PKCS12 riêng), và Variable `WAZE_EXPECT_CERT` (mặc định `ad0c2d82`).
 
+### YouTube Morphe (thẻ YouTube của JLauncher)
+
+Workflow `.github/workflows/auto-patch-youtube.yml` chạy mỗi ngày (`07:30` giờ Việt Nam, hoặc bấm tay):
+1. `tools/upstream.py check --app youtube` đọc bản `morphe-youtube` mới nhất trên vanced.to (APK `arm64-v8a` đã được Morphe vá sẵn, gói `app.morphe.android.youtube`) và đối chiếu với các tag `youtube-*` trên GitHub Releases.
+2. Có bản mới (hoặc `force_rebuild`): build `.mpp`, tải APK kèm SHA-256, kiểm gói và `minSdkVersion` ≤ 30, vá `YouTube embed player` + `YouTube hdpi` (`--exclusive --force`) và ký bằng khóa Morphe của secret `WAZE_KEYSTORE_BASE64` (chứng chỉ `ad0c2d82…`).
+3. `tools/upstream.py verify-youtube` kiểm `YouTubeEmbedService`, `AccountPickActivity`, `DensityProvider` trong dex và manifest, cùng các lớp/hàm Morphe mà `MorpheStreams.java` gọi qua reflection (`CastStreams`, `CastStreamServer`, `Utils`). Bản YouTube mới đổi tên chúng thì workflow dừng và mở Issue thay vì đẩy bản hỏng ra xe.
+4. Đăng Pre-release `youtube-<version>`, upload R2, thay entry `morphe-youtube` trong `apps.json` (nhánh `beta`) và kích hoạt deploy JaecooServer.
+
+Chữ ký khác bản của vanced.to: xe đang cài bản vanced.to phải gỡ YouTube trước khi cài bản này.
+
 ### App dựng sẵn (không vá)
 
 Workflow `.github/workflows/sync-store-apps.yml` chạy mỗi ngày (`07:45` giờ Việt Nam, hoặc bấm tay, có `dry_run` và lọc `apps`) bằng `tools/app_updates.py`. Nó không vá và không upload lên R2: `downloadUrl` trong `apps.json` là link tải gốc của nguồn.
@@ -60,9 +70,10 @@ Workflow `.github/workflows/sync-store-apps.yml` chạy mỗi ngày (`07:45` gi�
 |---|---|
 | `revanced-youtube` | `https://vanced.to/youtube-revanced` |
 | `revanced-youtube-music` | `https://vanced.to/revanced-youtube-music` |
-| `morphe-youtube` | `https://vanced.to/morphe-youtube` |
 | `morphe-youtube-music` | `https://vanced.to/morphe-youtube-music` |
 | `litube` | `https://github.com/HydeYYHH/Litube/releases` (bản latest, `app-release.apk`) |
+
+`morphe-youtube` không nằm ở đây: `auto-patch-youtube.yml` vá và đăng bản của mình (mục trên).
 
 - vanced.to: lấy link `data-dl=primary` bản `arm64-v8a` (dự phòng là JSON-LD); link phải là asset GitHub Release của `vancedto/vanced.to`. Kích thước và SHA-256 lấy từ GitHub API.
 - Khi link hoặc phiên bản đổi, APK được tải một lần để kiểm SHA-256, `packageName` phải trùng entry trong `apps.json` và `minSdkVersion` ≤ 30. Chỉ sửa `version`, `downloadUrl`, `fileSize`, `sha256`; các trường khác giữ nguyên.

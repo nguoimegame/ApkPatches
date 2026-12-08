@@ -1,0 +1,409 @@
+name: Auto Patch YouTube
+
+# Hằng ngày xem vanced.to có bản YouTube Morphe (`morphe-youtube`) mới không; có thì vá thêm
+# "YouTube embed player" + "YouTube hdpi" (thẻ và panel YouTube của JLauncher), ký bằng khóa Morphe
+# (giống WazeMod/ChatGPT), đăng Pre-release, đẩy lên R2 và thay entry `morphe-youtube` trong apps.json
+# của JaecooServer (nhánh beta). Sync Store Apps không còn đồng bộ entry này.
+
+on:
+  schedule:
+    # 00:30 UTC (07:30 giờ Việt Nam), trước Sync Store Apps lúc 00:45
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Build và vá lại ngay cả khi bản YouTube Morphe mới nhất đã có trên GitHub Releases'
+        required: false
+        type: boolean
+        default: false
+      publish_release:
+        description: 'Đăng hoặc cập nhật Pre-release trên GitHub Releases kèm APK đã vá'
+        required: false
+        type: boolean
+        default: true
+      publish_r2_and_store:
+        description: 'Upload APK lên Cloudflare R2 (jaecoo-app) và cập nhật apps.json trên nhánh beta của JaecooServer'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-patch-youtube
+  cancel-in-progress: false
+
+env:
+  MORPHE_CLI_VERSION: '2.3.0'
+  MORPHE_CLI_SHA256: 'e0e49525e1fbe1108d6cfd7398d39e0cd489c58a753e63653c1e8f11a0099757'
+  DEFAULT_YOUTUBE_EXPECT_CERT: 'ad0c2d82'
+  YOUTUBE_PACKAGE: 'app.morphe.android.youtube'
+  R2_BUCKET: 'jaecoo-app'
+  R2_PUBLIC_BASE_URL: 'https://file.japp.cloud'
+  JAECOOSERVER_REPO: 'nguoimegame/JaecooServer'
+  JAECOOSERVER_BRANCH: 'beta'
+
+jobs:
+  check-upstream:
+    name: Check Latest YouTube Morphe Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_update: ${{ steps.upstream.outputs.has_update }}
+      version_name: ${{ steps.upstream.outputs.version_name }}
+      version_slug: ${{ steps.upstream.outputs.version_slug }}
+      build_id: ${{ steps.upstream.outputs.build_id }}
+      build_name: ${{ steps.upstream.outputs.build_name }}
+      download_url: ${{ steps.upstream.outputs.download_url }}
+      fallback_url: ${{ steps.upstream.outputs.fallback_url }}
+      sha256: ${{ steps.upstream.outputs.sha256 }}
+      apk_size_bytes: ${{ steps.upstream.outputs.apk_size_bytes }}
+      release_tag: ${{ steps.upstream.outputs.release_tag }}
+      out_filename: ${{ steps.upstream.outputs.out_filename }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Query published YouTube release tags & check vanced.to
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          KNOWN_ARGS=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              KNOWN_ARGS+=(--known-tag "$tag")
+            fi
+          done < <(gh release list --limit 100 --json tagName --jq '.[] | select(.tagName | startswith("youtube-")) | .tagName' || true)
+
+          if [ "$FORCE_REBUILD" = "true" ]; then
+            KNOWN_ARGS+=(--force)
+          fi
+
+          python3 -I -X utf8 tools/upstream.py check \
+            --app youtube \
+            "${KNOWN_ARGS[@]}" \
+            --github-output "$GITHUB_OUTPUT" \
+            --json-out "$RUNNER_TEMP/youtube-upstream.json"
+
+      - name: Write check summary
+        env:
+          HAS_UPDATE: ${{ steps.upstream.outputs.has_update }}
+          VERSION_NAME: ${{ steps.upstream.outputs.version_name }}
+          BUILD_NAME: ${{ steps.upstream.outputs.build_name }}
+          RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
+        run: |
+          {
+            echo "### Kiểm tra phiên bản YouTube Morphe (\`vanced.to/morphe-youtube\`)"
+            echo "- **Bản mới nhất:** \`$VERSION_NAME\` (\`$BUILD_NAME\`)"
+            echo "- **Release tag đích:** \`$RELEASE_TAG\`"
+            if [ "$HAS_UPDATE" = "true" ]; then
+              echo "- **Trạng thái:** Phát hiện bản cần build — bắt đầu tải và chạy bản vá."
+            else
+              echo "- **Trạng thái:** Đã có bản vá tương ứng trên GitHub Releases — bỏ qua build."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  patch-youtube:
+    name: Build .mpp & Patch YouTube (${{ needs.check-upstream.outputs.version_name }})
+    needs: check-upstream
+    if: needs.check-upstream.outputs.has_update == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Prepare signing keystore (Morphe BKS)
+        env:
+          WAZE_KEYSTORE_BASE64: ${{ secrets.WAZE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WAZE_KEYSTORE_BASE64" ]; then
+            echo "::error::Thiếu GitHub Secret WAZE_KEYSTORE_BASE64. Hãy mã hóa base64 file morphe.keystore (SHA-256 ad0c2d82…1ecc) và thêm vào Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          install -m 600 /dev/null "$RUNNER_TEMP/morphe.keystore"
+          printf '%s' "$WAZE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/morphe.keystore"
+
+      - name: Download & verify upstream YouTube Morphe APK
+        env:
+          UPSTREAM_URL: ${{ needs.check-upstream.outputs.download_url }}
+          FALLBACK_URL: ${{ needs.check-upstream.outputs.fallback_url }}
+          UPSTREAM_SHA256: ${{ needs.check-upstream.outputs.sha256 }}
+          UPSTREAM_SIZE: ${{ needs.check-upstream.outputs.apk_size_bytes }}
+        run: |
+          set -euo pipefail
+          python3 -I -X utf8 tools/upstream.py download \
+            --url "$UPSTREAM_URL" \
+            --fallback-url "$FALLBACK_URL" \
+            --sha256 "$UPSTREAM_SHA256" \
+            --size "${UPSTREAM_SIZE:-0}" \
+            --out "$RUNNER_TEMP/youtube-upstream.apk"
+          # Đúng gói app.morphe.android.youtube và minSdk chạy được trên head unit (API 30).
+          python3 -I -X utf8 -c "
+          import sys
+          sys.path.insert(0, 'tools')
+          import app_updates
+          print(app_updates.verify_apk(sys.argv[1], sys.argv[2]))
+          " "$RUNNER_TEMP/youtube-upstream.apk" "$YOUTUBE_PACKAGE"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+
+      - name: Check and build .mpp
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.MORPHE_PACKAGES_TOKEN || github.token }}
+        run: |
+          chmod +x gradlew
+          # ExoPlayer moved under app/jaecoo/ for the YouTube extension (jar not committed).
+          ./gradlew -p tools/media3-relocate relocate
+          ./gradlew -Dorg.gradle.jvmargs=-Xmx3g check buildAndroid
+
+      - name: Cache Morphe CLI
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/morphe-cli
+          key: morphe-desktop-${{ env.MORPHE_CLI_VERSION }}-${{ env.MORPHE_CLI_SHA256 }}
+
+      - name: Download & verify Morphe CLI
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/morphe-cli"
+          CLI_JAR="$HOME/.cache/morphe-cli/morphe-desktop-${MORPHE_CLI_VERSION}-all.jar"
+          if [ ! -f "$CLI_JAR" ]; then
+            curl -fsSL --retry 3 \
+              "https://github.com/MorpheApp/morphe-desktop/releases/download/v${MORPHE_CLI_VERSION}/morphe-desktop-${MORPHE_CLI_VERSION}-all.jar" \
+              -o "${CLI_JAR}.tmp"
+            mv "${CLI_JAR}.tmp" "$CLI_JAR"
+          fi
+          echo "${MORPHE_CLI_SHA256}  ${CLI_JAR}" | sha256sum -c -
+
+      - name: Patch YouTube APK (embed player + hdpi)
+        env:
+          APKPATCHES_KS_PASS: ${{ secrets.WAZE_KEYSTORE_PASS }}
+          KEYSTORE_ALIAS: ${{ vars.WAZE_KEYSTORE_ALIAS }}
+          EXPECT_CERT: ${{ vars.WAZE_EXPECT_CERT || env.DEFAULT_YOUTUBE_EXPECT_CERT }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+        run: |
+          set -euo pipefail
+          MPP_FILE=$(ls patches/build/libs/*.mpp | grep -vE -- '-(javadoc|sources)\.mpp$' | head -n 1)
+          if [ -z "$MPP_FILE" ]; then
+            echo "::error::Không tìm thấy file .mpp trong patches/build/libs/ sau khi chạy buildAndroid"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          EXTRA_ARGS=()
+          if [ -n "$KEYSTORE_ALIAS" ]; then
+            EXTRA_ARGS+=(--alias "$KEYSTORE_ALIAS")
+          fi
+
+          # --force: hai bản vá chỉ thêm manifest + extension, không phụ thuộc phiên bản YouTube;
+          # verify-youtube ở bước sau chặn bản mới đổi tên lớp Morphe mà extension gọi qua reflection.
+          python3 -I -X utf8 tools/patch_apk.py "$RUNNER_TEMP/youtube-upstream.apk" \
+            --force \
+            --cli "$HOME/.cache/morphe-cli/morphe-desktop-${MORPHE_CLI_VERSION}-all.jar" \
+            --patches "$MPP_FILE" \
+            --enable "YouTube embed player" \
+            --enable "YouTube hdpi" \
+            --exclusive \
+            --keystore "$RUNNER_TEMP/morphe.keystore" \
+            --expect-cert "$EXPECT_CERT" \
+            "${EXTRA_ARGS[@]}" \
+            --out "$RUNNER_TEMP/out/$OUT_FILENAME"
+
+      - name: Verify patched APK classes, Morphe reflection targets, and signature
+        id: verify
+        env:
+          EXPECT_CERT: ${{ vars.WAZE_EXPECT_CERT || env.DEFAULT_YOUTUBE_EXPECT_CERT }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          python3 -I -X utf8 "$GITHUB_WORKSPACE/tools/upstream.py" verify-youtube \
+            "$OUT_FILENAME" \
+            --expect-cert "$EXPECT_CERT" \
+            --github-output "$GITHUB_OUTPUT" \
+            --json-out "verify-report.json"
+          sha256sum "$OUT_FILENAME" > "${OUT_FILENAME}.sha256"
+
+      - name: Prepare release notes & job summary
+        env:
+          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
+          BUILD_NAME: ${{ needs.check-upstream.outputs.build_name }}
+          UPSTREAM_SHA256: ${{ needs.check-upstream.outputs.sha256 }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          APK_PACKAGE: ${{ steps.verify.outputs.apk_package }}
+          APK_VERSION_NAME: ${{ steps.verify.outputs.apk_version_name }}
+          APK_VERSION_CODE: ${{ steps.verify.outputs.apk_version_code }}
+          MIN_SDK: ${{ steps.verify.outputs.min_sdk }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          PATCHED_SHA256: ${{ steps.verify.outputs.patched_sha256 }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/out/release-notes.md"
+          {
+            echo "## YouTube Morphe $VERSION_NAME — Bản vá cho JLauncher (Jaecoo J7 / J5)"
+            echo ""
+            echo "- **Bản gốc vanced.to:** \`$BUILD_NAME\`"
+            echo "- **Gói & phiên bản:** \`$APK_PACKAGE\` \`$APK_VERSION_NAME\` (\`versionCode=$APK_VERSION_CODE\`, \`minSdkVersion=$MIN_SDK\`)"
+            echo "- **File đầu ra:** \`$OUT_FILENAME\`"
+            echo "- **SHA-256 APK gốc:** \`${UPSTREAM_SHA256:-không có}\`"
+            echo "- **SHA-256 APK đã vá:** \`$PATCHED_SHA256\`"
+            echo "- **SHA-256 chứng chỉ ký:** \`$CERT_SHA256\` (khóa Morphe; xe đang cài bản vanced.to phải gỡ trước khi cài bản này)"
+            echo ""
+            echo "### Kiểm tra tĩnh tự động"
+            echo "- \`YouTube embed player\`: có \`YouTubeEmbedService\` và \`AccountPickActivity\` trong dex và manifest"
+            echo "- \`YouTube hdpi\`: có \`DensityProvider\` trong dex và manifest"
+            echo "- Các lớp Morphe mà thẻ gọi qua reflection (\`CastStreams\`, \`CastStreamServer\`, \`Utils\`) còn đủ hàm và trường"
+            echo ""
+            echo "> **Lưu ý:** Đây là bản build tự động (**Pre-release**), **chưa thử thực tế trên xe**."
+          } > "$NOTES"
+          cat "$NOTES" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload patched APK workflow artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: youtube-patched-${{ needs.check-upstream.outputs.version_slug }}
+          path: |
+            ${{ runner.temp }}/out/${{ needs.check-upstream.outputs.out_filename }}
+            ${{ runner.temp }}/out/${{ needs.check-upstream.outputs.out_filename }}.sha256
+            ${{ runner.temp }}/out/verify-report.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish or update GitHub Pre-release
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.check-upstream.outputs.release_tag }}
+          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          TITLE="YouTube Morphe ${VERSION_NAME} (Jaecoo Patched)"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$OUT_FILENAME" "${OUT_FILENAME}.sha256" "verify-report.json" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "release-notes.md" --prerelease
+          else
+            gh release create "$RELEASE_TAG" "$OUT_FILENAME" "${OUT_FILENAME}.sha256" "verify-report.json" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file "release-notes.md" \
+              --prerelease
+          fi
+
+      - name: Validate Cloudflare R2 & JaecooServer secrets
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          JAECOOSERVER_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=(CLOUDFLARE_ACCOUNT_ID)
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || MISSING+=(CLOUDFLARE_API_TOKEN)
+          [ -n "$JAECOOSERVER_TOKEN" ] || MISSING+=(JAECOOSERVER_TOKEN)
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Thiếu GitHub Secrets để đẩy lên R2 và JaecooServer: ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Upload patched APK to Cloudflare R2 (jaecoo-app)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 r2 object put \
+            "${R2_BUCKET}/${OUT_FILENAME}" \
+            --file "$RUNNER_TEMP/out/$OUT_FILENAME" \
+            --content-type "application/vnd.android.package-archive" \
+            --remote
+          curl -fsI --retry 3 "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" | head -n 15
+
+      - name: Checkout JaecooServer (beta)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        uses: actions/checkout@v5
+        with:
+          repository: nguoimegame/JaecooServer
+          ref: beta
+          token: ${{ secrets.JAECOOSERVER_TOKEN }}
+          lfs: false
+          path: jaecooserver
+
+      - name: Update apps.json on JaecooServer (beta)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          OUT_FILENAME: ${{ needs.check-upstream.outputs.out_filename }}
+          APK_VERSION_NAME: ${{ steps.verify.outputs.apk_version_name }}
+          PATCHED_SHA256: ${{ steps.verify.outputs.patched_sha256 }}
+          PATCHED_SIZE_BYTES: ${{ steps.verify.outputs.patched_size_bytes }}
+        run: |
+          set -euo pipefail
+          python3 -I -X utf8 tools/upstream.py update-apps-json \
+            --file jaecooserver/server/src/data/apps.json \
+            --app-id morphe-youtube \
+            --version "$APK_VERSION_NAME" \
+            --download-url "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" \
+            --size-bytes "$PATCHED_SIZE_BYTES" \
+            --sha256 "$PATCHED_SHA256"
+
+          cd jaecooserver
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add server/src/data/apps.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(apps): update morphe-youtube ${APK_VERSION_NAME} (Jaecoo patched)"
+            git pull --rebase --autostash origin "$JAECOOSERVER_BRANCH"
+            git push origin "HEAD:refs/heads/$JAECOOSERVER_BRANCH"
+          else
+            echo "server/src/data/apps.json already up to date."
+          fi
+
+      - name: Trigger JaecooServer site deploy
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          GH_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: gh api "repos/${JAECOOSERVER_REPO}/dispatches" -f event_type=publish-apk
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/morphe.keystore" "$RUNNER_TEMP/youtube-upstream.apk"
+
+      - name: Report patch failure via GitHub Issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.check-upstream.outputs.version_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="[Auto-Patch] YouTube Morphe ${VERSION_NAME} vá tự động thất bại"
+          EXISTING=$(gh issue list --state open --search "\"[Auto-Patch] YouTube Morphe ${VERSION_NAME}\" in:title" --json number --jq '.[0].number // empty' || true)
+          BODY="Workflow tự động nhận **YouTube Morphe ${VERSION_NAME}** từ vanced.to nhưng bước build, vá hoặc kiểm tra APK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`; nếu \`verify-youtube\` báo thiếu lớp/hàm Morphe thì bản mới đã đổi \`CastStreams\`/\`CastStreamServer\`, sửa \`MorpheStreams.java\` và \`YOUTUBE_REQUIRED_*\` trong \`tools/upstream.py\`."
+          if [ -z "$EXISTING" ]; then
+            gh issue create --title "$ISSUE_TITLE" --body "$(printf '%b' "$BODY")" || true
+          fi

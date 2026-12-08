@@ -5,17 +5,20 @@ Supports:
   - ChatGPT (`--app chatgpt`, APKPure XAPK redirect endpoint)
   - Google Maps (`--app gmaps`, APKPure APK redirect endpoint)
   - VIETMAP LIVE (`--app vietmap`, APKPure XAPK redirect endpoint)
+  - YouTube Morphe (`--app youtube`, vanced.to `morphe-youtube`, an APK already patched by Morphe)
 
 Subcommands:
   python -I -X utf8 tools/upstream.py check --app waze [--known-id <id>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app chatgpt [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app gmaps [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app vietmap [--known-tag <tag>] [--github-output <file>]
+  python -I -X utf8 tools/upstream.py check --app youtube [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py download --url <url> [--fallback-url <url>] --sha256 <hex> --out <apk>
   python -I -X utf8 tools/upstream.py verify-waze <patched.apk> [--expect-cert ad0c2d82]
   python -I -X utf8 tools/upstream.py verify-chatgpt <patched.xapk> [--expect-cert ad891c27]
   python -I -X utf8 tools/upstream.py verify-gmaps <patched.apk> [--expect-cert 69c93cdd]
   python -I -X utf8 tools/upstream.py verify-vietmap <patched.apk> [--expect-cert 7a11cf3d]
+  python -I -X utf8 tools/upstream.py verify-youtube <patched.apk> [--expect-cert ad0c2d82]
 """
 import argparse
 import base64
@@ -25,6 +28,7 @@ import os
 import re
 import shutil
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -65,6 +69,49 @@ VIETMAP_TAP_CALL = 'Lcom/example/jaecooapp/vietmaptap/VietmapTap;->onCall(Landro
 VIETMAP_CAR_APP_BINDER_PREFIX = 'Landroidx/car/app/CarAppBinder;->'
 VIETMAP_PROJECTION_GATE_CALL = 'Lapp/jaecoo/extension/cluster/ProjectionGate;->allowedHost(Ljava/lang/Object;)Z'
 VIETMAP_QUERIES_PACKAGE = 'com.example.jaecooapp'
+YOUTUBE_VANCED_SLUG = 'morphe-youtube'
+YOUTUBE_PACKAGE = 'app.morphe.android.youtube'
+YOUTUBE_EXPECTED_MIN_SDK = 30
+_YT_EXT = 'Lapp/jaecoo/extension/youtube/'
+_YT_CAST = 'Lapp/morphe/extension/youtube/cast/'
+_YT_STREAM = _YT_CAST + 'CastStreams$Stream;'
+_YT_SOURCE = _YT_CAST + 'CastStreamServer$Source;'
+# Our extension classes (the "YouTube embed player" and "YouTube hdpi" patches) and the Morphe
+# classes that MorpheStreams.java reaches by reflection; a new YouTube Morphe build that renames
+# any of these would leave the JLauncher card unable to play.
+YOUTUBE_REQUIRED_CLASSES = (
+    _YT_EXT + 'YouTubeEmbedService;',
+    _YT_EXT + 'AccountPickActivity;',
+    _YT_EXT + 'DensityProvider;',
+    'Lapp/morphe/extension/shared/Utils;',
+    _YT_CAST + 'CastStreams;',
+    _YT_STREAM,
+    _YT_CAST + 'CastStreamServer;',
+    _YT_SOURCE,
+)
+# 'Lclass;->name(params)' (any return type)
+YOUTUBE_REQUIRED_METHODS = (
+    'Lapp/morphe/extension/shared/Utils;->isContextSet()',
+    'Lapp/morphe/extension/shared/Utils;->setContext(Landroid/content/Context;)',
+    _YT_CAST + 'CastStreams;->fetch(Ljava/lang/String;)',
+    _YT_CAST + 'CastStreams;->progressiveAudio()',
+    _YT_CAST + 'CastStreams;->progressiveVideo(I)',
+    _YT_STREAM + '->isVideo()',
+    _YT_STREAM + '->isMp4()',
+    _YT_STREAM + '->isH264()',
+    _YT_CAST + 'CastStreamServer;->stream(' + _YT_STREAM + 'Ljava/lang/String;)',
+    _YT_CAST + 'CastStreamServer;->put(Ljava/lang/String;' + _YT_SOURCE + ')',
+    _YT_CAST + 'CastStreamServer;->getUrl(Ljava/lang/String;)',
+    _YT_CAST + 'CastStreamServer;->clear()',
+)
+# 'Lclass;->name:' (any type)
+YOUTUBE_REQUIRED_FIELDS = (
+    _YT_CAST + 'CastStreams;->userAgent:',
+    _YT_CAST + 'CastStreams;->title:',
+    _YT_CAST + 'CastStreams;->streams:',
+    _YT_STREAM + '->height:',
+    _YT_STREAM + '->fps:',
+)
 VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
 SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'
 SAFE_VIBRATOR_CALL_PREFIX = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;->'
@@ -670,6 +717,59 @@ def verify_vietmap_dex(apk_path):
     return problems
 
 
+def verify_youtube_dex(apk_path):
+    """Confirm a patched YouTube Morphe APK holds our extension and the Morphe members we reflect on."""
+    classes, methods, fields = set(), set(), set()
+    dex_count = 0
+    with zipfile.ZipFile(apk_path) as zf:
+        for name in sorted(zf.namelist()):
+            if not re.fullmatch(r'classes\d*\.dex', name):
+                continue
+            dex_count += 1
+            d = dex_mod.Dex(zf.read(name))
+            for ci in range(d.cls_n):
+                classes.add(d.t(struct.unpack_from('<I', d.b, d.cls_off + 32 * ci)[0]))
+            for mi in range(d.meth_n):
+                sig = d.meth(mi)
+                methods.add(sig[:sig.rindex(')') + 1])
+            for fi in range(d.field_n):
+                sig = d.field(fi)
+                fields.add(sig[:sig.index(':') + 1])
+    if not dex_count:
+        return ['no classes*.dex found in APK']
+    problems = [f'missing class {c}' for c in YOUTUBE_REQUIRED_CLASSES if c not in classes]
+    problems += [f'missing method {m}' for m in YOUTUBE_REQUIRED_METHODS if m not in methods]
+    problems += [f'missing field {f}' for f in YOUTUBE_REQUIRED_FIELDS if f not in fields]
+    return problems
+
+
+def youtube_check_meta(resolved):
+    """`check` metadata for the vanced.to YouTube Morphe build `app_updates.resolve_vanced` returned."""
+    version = str(resolved['version']).strip()
+    sha = str(resolved.get('sha256') or '').strip().lower()
+    slug = _sanitize_slug(version)
+    url = str(resolved['downloadUrl'])
+    # vanced.to republishes one YouTube version with newer Morphe patches; the digest tells them apart.
+    build = f'{slug}-{sha[:8]}' if sha else slug
+    safe_version = re.sub(r'[^A-Za-z0-9._-]+', '_', version)
+    return {
+        'app': 'youtube',
+        'package_name': YOUTUBE_PACKAGE,
+        'version_name': version,
+        'version_slug': slug,
+        'title': f'YouTube Morphe {version}',
+        'build_id': sha[:12] if sha else version,
+        'build_name': urllib.parse.unquote(url.rsplit('/', 1)[-1]),
+        'download_url': url,
+        'fallback_url': '',
+        'sha256': sha,
+        'apk_size_bytes': int(resolved.get('sizeBytes') or 0),
+        'release_tag': f'youtube-{build}',
+        'out_filename': f"YouTube_{safe_version}{'-' + sha[:8] if sha else ''}-jaecoo-patched.apk",
+        'source': str(resolved.get('source') or ''),
+    }
+
+
 def _write_github_output(path, mapping):
     if not path:
         return
@@ -710,6 +810,13 @@ def _cmd_check(args):
         source_url = args.page_url or APKPURE_VIETMAP_DOWNLOAD_URL
         loc = fetch_redirect_location(source_url)
         meta = parse_apkpure_redirect(loc, package_name=VIETMAP_PACKAGE, source_url=source_url, app='vietmap')
+    elif args.app == 'youtube':
+        import app_updates  # imports this module, so only on demand
+        if args.page_url:
+            resolved = app_updates.resolve_vanced(YOUTUBE_VANCED_SLUG, vanced_base=args.page_url)
+        else:
+            resolved = app_updates.resolve_vanced(YOUTUBE_VANCED_SLUG)
+        meta = youtube_check_meta(resolved)
     else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)
         return 2
@@ -1196,6 +1303,73 @@ def _cmd_verify_vietmap(args):
     return 0
 
 
+def _cmd_verify_youtube(args):
+    if not os.path.isfile(args.apk):
+        print(f'Missing APK: {args.apk}', file=sys.stderr)
+        return 2
+    problems = verify_youtube_dex(args.apk)
+    patched_sha = _file_sha256(args.apk)
+    patched_size = os.path.getsize(args.apk)
+    report = {
+        'apk': args.apk,
+        'patched_sha256': patched_sha,
+        'patched_size_bytes': patched_size,
+        'dex_ok': not problems,
+        'problems': list(problems),
+    }
+
+    if not args.dex_only:
+        tools, java = pb._build_tools(), pb._java()
+        aapt2 = pb._exe(tools, 'aapt2')
+        signer = os.path.join(tools, 'lib', 'apksigner.jar')
+        certs = pb._run([java, '-jar', signer, 'verify', '--print-certs', args.apk], 'apksigner verify')
+        digest_m = re.search(r'certificate SHA-256 digest: ([0-9a-f]+)', certs)
+        cert_sha = digest_m.group(1) if digest_m else ''
+        badging = pb._run([aapt2, 'dump', 'badging', args.apk], 'aapt2 badging')
+        pkg_m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", badging)
+        pkg, ver_code, ver_name = pkg_m.groups() if pkg_m else ('', '', '')
+        if pkg != YOUTUBE_PACKAGE:
+            problems.append(f'unexpected package name {pkg!r} (expected {YOUTUBE_PACKAGE})')
+        if args.expect_cert and not pb.cert_matches(cert_sha, args.expect_cert):
+            problems.append(f'certificate SHA-256 {cert_sha} does not match expected prefix {args.expect_cert}')
+        apk_min_sdk = pb.read_min_sdk(pb._manifest_of(args.apk))
+        if apk_min_sdk is not None and apk_min_sdk > YOUTUBE_EXPECTED_MIN_SDK:
+            problems.append(f'minSdkVersion is {apk_min_sdk} (expected <= {YOUTUBE_EXPECTED_MIN_SDK})')
+        manifest_tree = pb._run(
+            [aapt2, 'dump', 'xmltree', args.apk, '--file', 'AndroidManifest.xml'],
+            'aapt2 xmltree AndroidManifest.xml',
+        )
+        for component in ('YouTubeEmbedService', 'AccountPickActivity', 'DensityProvider'):
+            if f'app.jaecoo.extension.youtube.{component}"' not in manifest_tree:
+                problems.append(f'AndroidManifest.xml does not declare app.jaecoo.extension.youtube.{component}')
+
+        report.update({
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk,
+            'cert_sha256': cert_sha,
+            'problems': problems,
+        })
+        _write_github_output(args.github_output, {
+            'patched_sha256': patched_sha,
+            'patched_size_bytes': patched_size,
+            'apk_package': pkg,
+            'apk_version_code': ver_code,
+            'apk_version_name': ver_name,
+            'min_sdk': apk_min_sdk if apk_min_sdk is not None else '',
+            'cert_sha256': cert_sha,
+        })
+
+    _write_json(args.json_out, report)
+    if problems:
+        for p in problems:
+            print(f'VERIFY ERROR: {p}', file=sys.stderr)
+        return 5
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
 def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
     """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
     if size_bytes <= 0:
@@ -1264,7 +1438,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p_check = sub.add_parser('check', help='check upstream page for a newer APK release')
-    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps', 'vietmap'])
+    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps', 'vietmap', 'youtube'])
     p_check.add_argument('--page-url', default='')
     p_check.add_argument('--channel', default='stable')
     p_check.add_argument('--max-min-android', type=int, default=HEAD_UNIT_ANDROID)
@@ -1314,6 +1488,13 @@ def main(argv=None):
     p_vv.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vv.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vy = sub.add_parser('verify-youtube', help='verify extension classes, Morphe reflection targets, and signature of a patched YouTube Morphe APK')
+    p_vy.add_argument('apk', help='patched YouTube Morphe APK path')
+    p_vy.add_argument('--expect-cert', default='', help='expected signing certificate SHA-256 prefix')
+    p_vy.add_argument('--dex-only', action='store_true', help='skip aapt2/apksigner checks')
+    p_vy.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
+    p_vy.add_argument('--json-out', help='write verification report JSON to file')
+
     p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
     p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
     p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
@@ -1337,6 +1518,8 @@ def main(argv=None):
         return _cmd_verify_gmaps(args)
     if args.cmd == 'verify-vietmap':
         return _cmd_verify_vietmap(args)
+    if args.cmd == 'verify-youtube':
+        return _cmd_verify_youtube(args)
     if args.cmd == 'update-apps-json':
         return _cmd_update_apps_json(args)
     return 2
