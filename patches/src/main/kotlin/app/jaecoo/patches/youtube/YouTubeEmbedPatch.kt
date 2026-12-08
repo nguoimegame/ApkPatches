@@ -9,7 +9,7 @@ import app.morphe.patcher.patch.patch
 import org.w3c.dom.Element
 
 /** Prebuilt YouTube from vanced.to (already patched by Morphe, package renamed for microG). */
-private val COMPATIBILITY_YOUTUBE_PREBUILT = Compatibility(
+internal val COMPATIBILITY_YOUTUBE_PREBUILT = Compatibility(
     name = "YouTube (prebuilt)",
     packageName = "app.morphe.android.youtube",
     apkFileType = ApkFileType.APK,
