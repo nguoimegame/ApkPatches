@@ -1,43 +1,56 @@
 package app.jaecoo.extension.youtube;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.Locale;
 
 /**
- * The panel's content: the video, large, with a seek bar, play/pause, back and forward 10 s and the
- * title. JaecooApp draws the collapse and close buttons itself. Main thread only.
+ * The panel's content: the video over the whole panel, and over it a title bar (title, collapse,
+ * close) and controls (seek bar, time, back and forward 10 s, play/pause) that hide after a few
+ * seconds while the video plays; a tap on the video shows or hides them. The whole panel is ours
+ * (contract v2): JaecooApp draws no buttons. Main thread only.
  */
 final class PanelUi {
 
+    interface Actions {
+        void onCollapse();
+
+        void onClose();
+    }
+
     private static final long TICK_MS = 500;
     private static final long SKIP_MS = 10_000;
+    private static final int SCRIM = 0xB0000000;
 
     private final Playback playback;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FrameLayout root;
-    private final FrameLayout videoFrame;
     private final SurfaceView video;
     private final TextView empty;
+    private final LinearLayout topBar;
     private final LinearLayout controls;
     private final TextView title;
     private final SeekBar seek;
     private final TextView time;
-    private final TextView playPause;
+    private final Glyph playPauseGlyph;
     private boolean dragging;
     private boolean ticking;
+    private long lastTouch;
     private int videoW;
     private int videoH;
 
@@ -52,43 +65,52 @@ final class PanelUi {
         }
     };
 
-    PanelUi(Context context, UiTheme theme, Playback playback) {
+    PanelUi(Context context, UiTheme theme, Playback playback, Actions actions) {
         this.playback = playback;
         root = new FrameLayout(context);
         root.setBackgroundColor(Color.BLACK);
 
-        LinearLayout column = new LinearLayout(context);
-        column.setOrientation(LinearLayout.VERTICAL);
-        videoFrame = new FrameLayout(context);
         video = new SurfaceView(context);
-        videoFrame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         View touch = new View(context);
-        touch.setOnClickListener(v -> playback.toggle());
-        videoFrame.addView(touch, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(touch, new FrameLayout.LayoutParams(-1, -1));
         empty = new TextView(context);
-        empty.setText(theme.t("Chọn một video", "Pick a video"));
+        empty.setText(theme.t("Chọn một video trong thẻ YouTube", "Pick a video in the YouTube card"));
         empty.setTextColor(0xB0FFFFFF);
         empty.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(16));
         empty.setGravity(Gravity.CENTER);
-        videoFrame.addView(empty, new FrameLayout.LayoutParams(-1, -1));
-        videoFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+        root.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 main.post(() -> UiTheme.fit(video, videoW, videoH));
             }
         });
-        column.addView(videoFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        topBar = new LinearLayout(context);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(theme.dp(16), theme.dp(10), theme.dp(10), theme.dp(24));
+        topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {SCRIM, 0}));
+        title = new TextView(context);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(16));
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        topBar.addView(roundButton(context, theme, Glyph.Kind.COLLAPSE, theme.t("Thu nhỏ", "Collapse"),
+            v -> actions.onCollapse()));
+        topBar.addView(roundButton(context, theme, Glyph.Kind.CLOSE, theme.t("Đóng", "Close"),
+            v -> actions.onClose()));
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setPadding(theme.dp(16), theme.dp(6), theme.dp(16), theme.dp(10));
-        title = new TextView(context);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(15));
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        controls.addView(title);
+        controls.setPadding(theme.dp(16), theme.dp(28), theme.dp(16), theme.dp(10));
+        controls.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] {SCRIM, 0}));
         seek = new SeekBar(context);
         seek.setMax(1000);
+        seek.setProgressTintList(ColorStateList.valueOf(theme.accent));
+        seek.setThumbTintList(ColorStateList.valueOf(theme.accent));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x66FFFFFF));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {}
@@ -101,6 +123,7 @@ final class PanelUi {
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
+                touched();
                 long d = playback.duration();
                 if (d > 0) {
                     playback.seekTo(d * bar.getProgress() / 1000);
@@ -111,18 +134,27 @@ final class PanelUi {
         LinearLayout buttons = new LinearLayout(context);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         time = new TextView(context);
-        time.setTextColor(0xB0FFFFFF);
-        time.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(13));
+        time.setTextColor(0xD0FFFFFF);
+        time.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
         buttons.addView(time, new LinearLayout.LayoutParams(0, -2, 1f));
-        buttons.addView(button(context, theme, "⏪ 10", v -> playback.seekBy(-SKIP_MS)));
-        playPause = button(context, theme, "⏯", v -> playback.toggle());
+        buttons.addView(control(context, theme, Glyph.Kind.REWIND, 44, theme.t("Lùi 10 giây", "Back 10 s"),
+            v -> playback.seekBy(-SKIP_MS)));
+        ImageView playPause = control(context, theme, Glyph.Kind.PAUSE, 56, theme.t("Phát / dừng", "Play / pause"),
+            v -> playback.toggle());
+        playPauseGlyph = (Glyph) playPause.getDrawable();
         buttons.addView(playPause);
-        buttons.addView(button(context, theme, "10 ⏩", v -> playback.seekBy(SKIP_MS)));
+        buttons.addView(control(context, theme, Glyph.Kind.FORWARD, 44, theme.t("Tới 10 giây", "Forward 10 s"),
+            v -> playback.seekBy(SKIP_MS)));
         View right = new View(context);
         buttons.addView(right, new LinearLayout.LayoutParams(0, 1, 1f));
         controls.addView(buttons);
-        column.addView(controls);
-        root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        // A tap on the video shows the bars, or hides them when they show.
+        touch.setOnClickListener(v -> {
+            lastTouch = controls.getVisibility() == View.VISIBLE ? 0 : SystemClock.uptimeMillis();
+            update();
+        });
         update();
     }
 
@@ -140,20 +172,24 @@ final class PanelUi {
         UiTheme.fit(video, w, h);
     }
 
-    /** Starts or stops the 500 ms refresh of the seek bar and time. */
+    /** Starts or stops the 500 ms refresh of the seek bar, time and bars. */
     void setTicking(boolean on) {
         ticking = on;
         main.removeCallbacks(tick);
         if (on) {
+            touched();
             main.post(tick);
         }
     }
 
-    /** Shows the current video's state now (title, empty text). */
+    /** Shows the current video's state now (title, empty text, bars). */
     void update() {
         boolean has = playback.hasVideo();
+        boolean playing = playback.state() == EmbedContract.STATE_PLAYING;
+        boolean shown = PanelControls.visible(has, playing, dragging, SystemClock.uptimeMillis(), lastTouch);
         empty.setVisibility(has ? View.GONE : View.VISIBLE);
-        controls.setVisibility(has ? View.VISIBLE : View.INVISIBLE);
+        topBar.setVisibility(shown ? View.VISIBLE : View.GONE);
+        controls.setVisibility(has && shown ? View.VISIBLE : View.GONE);
         title.setText(playback.title());
         long d = playback.duration();
         long p = playback.position();
@@ -161,24 +197,36 @@ final class PanelUi {
             seek.setProgress(d > 0 ? (int) (p * 1000 / d) : 0);
         }
         time.setText(format(p) + " / " + format(d));
-        playPause.setText(playback.state() == EmbedContract.STATE_PLAYING ? "⏸" : "▶");
+        playPauseGlyph.setKind(playing ? Glyph.Kind.PAUSE : Glyph.Kind.PLAY);
     }
 
-    private static TextView button(Context context, UiTheme theme, String text, View.OnClickListener click) {
-        TextView b = new TextView(context);
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(18));
-        b.setGravity(Gravity.CENTER);
-        b.setMinWidth(theme.dp(64));
-        b.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x33FFFFFF);
-        bg.setCornerRadius(theme.dp(20));
-        b.setBackground(bg);
-        b.setOnClickListener(click);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(theme.dp(6), 0, theme.dp(6), 0);
+    private void touched() {
+        lastTouch = SystemClock.uptimeMillis();
+    }
+
+    private ImageView roundButton(Context context, UiTheme theme, Glyph.Kind kind, String label,
+                                  View.OnClickListener click) {
+        ImageView b = theme.icon(context, kind, Color.WHITE, 0x66000000, 44, label);
+        b.setOnClickListener(v -> {
+            touched();
+            click.onClick(v);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(theme.dp(44), theme.dp(44));
+        lp.setMarginStart(theme.dp(8));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private ImageView control(Context context, UiTheme theme, Glyph.Kind kind, float sizeDp, String label,
+                              View.OnClickListener click) {
+        ImageView b = theme.icon(context, kind, Color.WHITE, 0x33FFFFFF, sizeDp, label);
+        b.setOnClickListener(v -> {
+            touched();
+            click.onClick(v);
+            update();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(theme.dp(sizeDp), theme.dp(sizeDp));
+        lp.setMargins(theme.dp(10), 0, theme.dp(10), 0);
         b.setLayoutParams(lp);
         return b;
     }

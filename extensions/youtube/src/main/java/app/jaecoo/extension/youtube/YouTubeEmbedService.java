@@ -86,6 +86,9 @@ public final class YouTubeEmbedService extends Service {
             if (CallerGate.allowed(YouTubeEmbedService.this)) {
                 post(() -> {
                     route.panelOpen(open);
+                    if (card != null) {
+                        card.setPanelOpen(open);
+                    }
                     applyRoute();
                 });
             }
@@ -151,13 +154,14 @@ public final class YouTubeEmbedService extends Service {
         UiTheme theme = UiTheme.from(config, ui.getResources().getDisplayMetrics().density);
         SurfaceControlViewHost host = new SurfaceControlViewHost(ui, display, hostToken);
         if (surface == EmbedContract.SURFACE_PANEL) {
-            panel = new PanelUi(ui, theme, playback);
+            panel = new PanelUi(ui, theme, playback, panelActions());
             host.setView(panel.root(), width, height);
             panelHost = host;
             panel.setTicking(true);
         } else {
             card = new CardUi(ui, theme, feed, thumbs, cardActions());
             card.setOnVideoTap(v -> playback.toggle());
+            card.setPanelOpen(route.isPanelOpen());
             host.setView(card.root(), width, height);
             cardHost = host;
         }
@@ -252,28 +256,54 @@ public final class YouTubeEmbedService extends Service {
 
             @Override
             public void onLongPress() {
-                IYouTubeEmbedCallback cb = callback;
-                if (cb != null) {
-                    try {
-                        cb.onLongPress();
-                    } catch (RemoteException ignored) {
-                        // host gone
-                    }
-                }
+                tellHost(IYouTubeEmbedCallback::onLongPress);
             }
 
             @Override
             public void onSignIn() {
-                IYouTubeEmbedCallback cb = callback;
-                if (cb != null) {
-                    try {
-                        cb.onSignInRequested();
-                    } catch (RemoteException ignored) {
-                        // host gone
-                    }
-                }
+                tellHost(IYouTubeEmbedCallback::onSignInRequested);
+            }
+
+            @Override
+            public void onExpand() {
+                tellHost(IYouTubeEmbedCallback::onExpandRequested);
+            }
+
+            @Override
+            public void onCollapse() {
+                tellHost(IYouTubeEmbedCallback::onCollapseRequested);
             }
         };
+    }
+
+    private PanelUi.Actions panelActions() {
+        return new PanelUi.Actions() {
+            @Override
+            public void onCollapse() {
+                tellHost(IYouTubeEmbedCallback::onCollapseRequested);
+            }
+
+            @Override
+            public void onClose() {
+                tellHost(IYouTubeEmbedCallback::onCloseRequested);
+            }
+        };
+    }
+
+    private interface HostCall {
+        void call(IYouTubeEmbedCallback cb) throws RemoteException;
+    }
+
+    /** One callback to JaecooApp, if it is still there. */
+    private void tellHost(HostCall call) {
+        IYouTubeEmbedCallback cb = callback;
+        if (cb != null) {
+            try {
+                call.call(cb);
+            } catch (RemoteException ignored) {
+                // host gone
+            }
+        }
     }
 
     private void ensureCore() {

@@ -5,7 +5,7 @@ package app.jaecoo.extension.youtube;
  * JaecooApp's YouTubeEmbedContract; see ../JaecooApp/docs/youtube-embed-contract.md.
  */
 public final class EmbedContract {
-    public static final int API_VERSION = 1;
+    public static final int API_VERSION = 2;
 
     public static final int SURFACE_CARD = 0;
     public static final int SURFACE_PANEL = 1;

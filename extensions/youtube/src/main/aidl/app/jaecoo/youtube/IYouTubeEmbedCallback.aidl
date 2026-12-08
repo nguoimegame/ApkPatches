@@ -15,4 +15,14 @@ oneway interface IYouTubeEmbedCallback {
     // "Sign in" tapped in the card: JaecooApp starts YouTube's AccountPickActivity (a service in the
     // background may not start activities itself).
     void onSignInRequested();
+
+    // Since apiVersion 2: YouTube draws the expand, collapse and close buttons itself (JaecooApp's own buttons would
+    // sit under YouTube's surface). The card's expand button: JaecooApp opens the panel.
+    void onExpandRequested();
+
+    // The panel's collapse button: JaecooApp closes the panel, the video goes on in the card.
+    void onCollapseRequested();
+
+    // The panel's close button: JaecooApp stops the video and closes the panel.
+    void onCloseRequested();
 }

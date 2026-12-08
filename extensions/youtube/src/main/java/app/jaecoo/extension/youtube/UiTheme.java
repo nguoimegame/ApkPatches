@@ -1,9 +1,12 @@
 package app.jaecoo.extension.youtube;
 
+import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import java.util.Locale;
 
 /** Colours, language and sizes of the embedded UI, from JaecooApp's host config. */
@@ -66,12 +69,52 @@ final class UiTheme {
         return Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
     }
 
+    /**
+     * A round icon button [sizeDp] across, the icon in [color], on [bg] (0: no background). Its
+     * content description is [label].
+     */
+    ImageView icon(Context context, Glyph.Kind kind, int color, int bg, float sizeDp, String label) {
+        ImageView b = new ImageView(context);
+        b.setImageDrawable(new Glyph(kind, color));
+        int pad = dp(sizeDp * 0.22f);
+        b.setPadding(pad, pad, pad, pad);
+        if (bg != 0) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(bg);
+            b.setBackground(circle);
+        }
+        b.setContentDescription(label);
+        b.setLayoutParams(new FrameLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return b;
+    }
+
     String t(String vi, String en) {
         return vietnamese ? vi : en;
     }
 
+    /**
+     * The size of a [w]x[h] video in a [pw]x[ph] parent: the largest box that fits whole, or with
+     * [cover] the smallest that fills it (centred; the parent cuts what sticks out).
+     */
+    static int[] box(int pw, int ph, int w, int h, boolean cover) {
+        float sx = pw / (float) w;
+        float sy = ph / (float) h;
+        float scale = cover ? Math.max(sx, sy) : Math.min(sx, sy);
+        return new int[] {Math.round(w * scale), Math.round(h * scale)};
+    }
+
     /** Sizes [video] to the largest [w]x[h] box that fits its parent, centred. */
     static void fit(SurfaceView video, int w, int h) {
+        size(video, w, h, false);
+    }
+
+    /** Sizes [video] to the smallest [w]x[h] box that fills its parent, centred and cut. */
+    static void cover(SurfaceView video, int w, int h) {
+        size(video, w, h, true);
+    }
+
+    private static void size(SurfaceView video, int w, int h, boolean cover) {
         if (w <= 0 || h <= 0 || !(video.getParent() instanceof View)) {
             return;
         }
@@ -81,10 +124,10 @@ final class UiTheme {
         if (pw == 0 || ph == 0) {
             return;
         }
-        float scale = Math.min(pw / (float) w, ph / (float) h);
+        int[] box = box(pw, ph, w, h, cover);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) video.getLayoutParams();
-        lp.width = Math.round(w * scale);
-        lp.height = Math.round(h * scale);
+        lp.width = box[0];
+        lp.height = box[1];
         video.setLayoutParams(lp);
     }
 }

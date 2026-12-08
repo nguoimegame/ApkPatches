@@ -28,8 +28,9 @@ import java.util.concurrent.Executors;
 
 /**
  * The card's content, drawn in YouTube's process for JaecooApp's JLauncher card: two tabs (home,
- * subscriptions) over a scrolling list, or the video playing in the card. JaecooApp draws the card
- * header and the expand button itself. Main thread only; lists load on a background thread.
+ * subscriptions) over a scrolling list, or the video playing in the card and filling it. The whole
+ * card is ours (contract v2): the expand button (collapse while the panel is open) is here too.
+ * Main thread only; lists load on a background thread.
  */
 final class CardUi {
 
@@ -41,6 +42,10 @@ final class CardUi {
         void onLongPress();
 
         void onSignIn();
+
+        void onExpand();
+
+        void onCollapse();
     }
 
     private static final String[] TABS = {Feed.HOME, Feed.SUBSCRIPTIONS};
@@ -58,13 +63,16 @@ final class CardUi {
     private final FrameLayout root;
     private final LinearLayout listPane;
     private final TextView[] tabViews = new TextView[TABS.length];
-    private final TextView refresh;
+    private final ImageView refresh;
+    private final ImageView expand;
+    private final ImageView playerExpand;
+    private boolean panelOpen;
     private final ListView list;
     private final ProgressBar spinner;
     private final TextView message;
     private final FrameLayout playerPane;
     private final SurfaceView video;
-    private final TextView back;
+    private final ImageView back;
     private final Adapter adapter = new Adapter();
 
     private int tab;
@@ -91,26 +99,36 @@ final class CardUi {
         listPane.setOrientation(LinearLayout.VERTICAL);
         LinearLayout tabs = new LinearLayout(context);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
+        tabs.setPadding(0, 0, 0, theme.dp(2));
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             TextView t = new TextView(context);
             t.setText(i == 0 ? theme.t("Trang chủ", "Home") : theme.t("Kênh đăng ký", "Subscriptions"));
             t.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
-            t.setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4));
+            t.setPadding(theme.dp(12), theme.dp(5), theme.dp(12), theme.dp(5));
             t.setOnClickListener(v -> selectTab(index));
             t.setOnLongClickListener(longPress);
             tabViews[i] = t;
-            tabs.addView(t);
+            LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(-2, -2);
+            tabLp.setMarginEnd(theme.dp(4));
+            tabs.addView(t, tabLp);
         }
         View spacer = new View(context);
         tabs.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        refresh = new TextView(context);
-        refresh.setText("⟳");
-        refresh.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(18));
-        refresh.setPadding(theme.dp(12), 0, theme.dp(8), 0);
-        refresh.setContentDescription(theme.t("Làm mới", "Refresh"));
+        refresh = theme.icon(context, Glyph.Kind.REFRESH, theme.secondary, 0, 32, theme.t("Làm mới", "Refresh"));
         refresh.setOnClickListener(v -> load(true));
-        tabs.addView(refresh);
+        tabs.addView(refresh, new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32)));
+        expand = theme.icon(context, Glyph.Kind.EXPAND, theme.text, 0, 32, theme.t("Mở rộng", "Expand"));
+        expand.setOnClickListener(v -> {
+            if (panelOpen) {
+                actions.onCollapse();
+            } else {
+                actions.onExpand();
+            }
+        });
+        LinearLayout.LayoutParams expandLp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
+        expandLp.setMarginStart(theme.dp(4));
+        tabs.addView(expand, expandLp);
         listPane.addView(tabs);
 
         FrameLayout listFrame = new FrameLayout(context);
@@ -140,7 +158,7 @@ final class CardUi {
         message.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
         message.setGravity(Gravity.CENTER);
         message.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
-        listFrame.addView(message, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        listFrame.addView(message, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         listPane.addView(listFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(listPane, new FrameLayout.LayoutParams(-1, -1));
 
@@ -151,22 +169,19 @@ final class CardUi {
         View touch = new View(context);
         touch.setOnLongClickListener(longPress);
         playerPane.addView(touch, new FrameLayout.LayoutParams(-1, -1));
-        back = new TextView(context);
-        back.setText(theme.t("← Danh sách", "← List"));
-        back.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(13));
-        back.setTextColor(Color.WHITE);
-        back.setPadding(theme.dp(10), theme.dp(6), theme.dp(10), theme.dp(6));
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0x99000000);
-        pill.setCornerRadius(theme.dp(14));
-        back.setBackground(pill);
+        back = theme.icon(context, Glyph.Kind.BACK, Color.WHITE, 0x80000000, 34, theme.t("Danh sách", "List"));
         back.setOnClickListener(v -> actions.onBackToList());
-        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.START);
         backLp.setMargins(theme.dp(6), theme.dp(6), 0, 0);
         playerPane.addView(back, backLp);
+        playerExpand = theme.icon(context, Glyph.Kind.EXPAND, Color.WHITE, 0x80000000, 34, theme.t("Mở rộng", "Expand"));
+        playerExpand.setOnClickListener(v -> actions.onExpand());
+        FrameLayout.LayoutParams expandPlayerLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.END);
+        expandPlayerLp.setMargins(0, theme.dp(6), theme.dp(6), 0);
+        playerPane.addView(playerExpand, expandPlayerLp);
         playerPane.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
-                main.post(() -> UiTheme.fit(video, videoW, videoH));
+                main.post(() -> UiTheme.cover(video, videoW, videoH));
             }
         });
         root.addView(playerPane, new FrameLayout.LayoutParams(-1, -1));
@@ -207,7 +222,14 @@ final class CardUi {
     void onVideoSize(int w, int h) {
         videoW = w;
         videoH = h;
-        UiTheme.fit(video, w, h);
+        UiTheme.cover(video, w, h);
+    }
+
+    /** While the panel is open the expand button collapses it. */
+    void setPanelOpen(boolean open) {
+        panelOpen = open;
+        ((Glyph) expand.getDrawable()).setKind(open ? Glyph.Kind.COLLAPSE : Glyph.Kind.EXPAND);
+        expand.setContentDescription(open ? theme.t("Thu nhỏ", "Collapse") : theme.t("Mở rộng", "Expand"));
     }
 
     /** A playback error: a short message over the list. */
@@ -345,7 +367,8 @@ final class CardUi {
 
     private void applyTheme() {
         root.setBackgroundColor(theme.background);
-        refresh.setTextColor(theme.secondary);
+        ((Glyph) refresh.getDrawable()).setColor(theme.secondary);
+        ((Glyph) expand.getDrawable()).setColor(theme.text);
         for (int i = 0; i < tabViews.length; i++) {
             styleTab(tabViews[i], i == tab);
         }
@@ -417,7 +440,7 @@ final class CardUi {
         Row() {
             view = new LinearLayout(context);
             view.setOrientation(LinearLayout.HORIZONTAL);
-            view.setPadding(theme.dp(4), theme.dp(5), theme.dp(4), theme.dp(5));
+            view.setPadding(0, theme.dp(5), 0, theme.dp(5));
             view.setGravity(Gravity.CENTER_VERTICAL);
             thumb = new ImageView(context);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -426,7 +449,7 @@ final class CardUi {
             shape.setColor(0x33000000);
             shape.setCornerRadius(theme.dp(6));
             thumb.setBackground(shape);
-            view.addView(thumb, new LinearLayout.LayoutParams(theme.dp(96), theme.dp(54)));
+            view.addView(thumb, new LinearLayout.LayoutParams(theme.dp(112), theme.dp(63)));
             LinearLayout texts = new LinearLayout(context);
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setPadding(theme.dp(10), 0, 0, 0);
