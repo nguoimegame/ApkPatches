@@ -148,7 +148,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.MORPHE_PACKAGES_TOKEN || github.token }}
         run: |
           chmod +x gradlew
-          ./gradlew check buildAndroid
+          # ExoPlayer moved under app/jaecoo/ for the YouTube extension (jar not committed).
+          ./gradlew -p tools/media3-relocate relocate
+          ./gradlew -Dorg.gradle.jvmargs=-Xmx3g check buildAndroid
 
       - name: Cache Morphe CLI
         uses: actions/cache@v5

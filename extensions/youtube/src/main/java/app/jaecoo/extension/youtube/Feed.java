@@ -1,16 +1,16 @@
 package app.jaecoo.extension.youtube;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.LongSupplier;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -37,6 +37,11 @@ final class Feed {
         void invalidate(String token);
     }
 
+    /** Wall-clock milliseconds (java.util.function needs API 24; YouTube's floor is lower for lint). */
+    interface Clock {
+        long now();
+    }
+
     interface Transport {
         Response post(String url, byte[] body, Map<String, String> headers) throws IOException;
     }
@@ -57,10 +62,10 @@ final class Feed {
     private final String gl;
     private final TokenSource tokens;
     private final Transport transport;
-    private final LongSupplier clock;
+    private final Clock clock;
 
     Feed(File cacheDir, String clientVersion, String hl, String gl, TokenSource tokens, Transport transport,
-         LongSupplier clock) {
+         Clock clock) {
         this.cacheDir = cacheDir;
         this.clientVersion = clientVersion;
         this.hl = hl;
@@ -74,7 +79,7 @@ final class Feed {
     FeedPage load(String browseId, boolean force) throws FeedError {
         if (!force) {
             Cached cached = readCache(browseId);
-            if (cached != null && clock.getAsLong() - cached.time < CACHE_MS) {
+            if (cached != null && clock.now() - cached.time < CACHE_MS) {
                 return cached.page;
             }
         }
@@ -175,7 +180,7 @@ final class Feed {
             return null;
         }
         try {
-            JSONObject root = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+            JSONObject root = new JSONObject(readText(file));
             JSONArray array = root.getJSONArray("videos");
             List<FeedVideo> videos = new ArrayList<>();
             for (int i = 0; i < array.length(); i++) {
@@ -187,6 +192,18 @@ final class Feed {
             return new Cached(root.getLong("time"), new FeedPage(videos, next));
         } catch (IOException | JSONException e) {
             return null;
+        }
+    }
+
+    private static String readText(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) != -1) {
+                out.write(chunk, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
 
@@ -203,7 +220,7 @@ final class Feed {
                     .put("thumb", v.thumbUrl));
             }
             JSONObject root = new JSONObject()
-                .put("time", clock.getAsLong())
+                .put("time", clock.now())
                 .put("next", page.continuation == null ? JSONObject.NULL : page.continuation)
                 .put("videos", array);
             File file = cacheFile(browseId);

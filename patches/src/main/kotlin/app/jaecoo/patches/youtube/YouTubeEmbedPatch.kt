@@ -8,7 +8,7 @@ import app.morphe.patcher.patch.document
 import app.morphe.patcher.patch.patch
 import org.w3c.dom.Element
 
-/** Prebuilt YouTube from vanced.to (already patched, package renamed for microG). SPIKE. */
+/** Prebuilt YouTube from vanced.to (already patched by Morphe, package renamed for microG). */
 private val COMPATIBILITY_YOUTUBE_PREBUILT = Compatibility(
     name = "YouTube (prebuilt)",
     packageName = "app.morphe.android.youtube",
@@ -17,16 +17,18 @@ private val COMPATIBILITY_YOUTUBE_PREBUILT = Compatibility(
     targets = listOf(AppTarget(version = "21.35.448")),
 )
 
-private const val SERVICE = "app.jaecoo.extension.youtube.EmbedPlayerService"
+private const val SERVICE = "app.jaecoo.extension.youtube.YouTubeEmbedService"
+private const val ACCOUNT_PICK = "app.jaecoo.extension.youtube.AccountPickActivity"
 
 /**
- * SPIKE (throwaway): adds EmbedPlayerService so JaecooApp can show a video player inside a
- * JLauncher card through SurfaceControlViewHost. See ../JaecooApp/docs/youtube-jlauncher-research.md.
+ * Adds YouTubeEmbedService so JaecooApp can show the signed-in home and subscriptions lists and play
+ * a video inside a JLauncher card and panel, through SurfaceControlViewHost, and AccountPickActivity
+ * for the card's "sign in". Contract: ../JaecooApp/docs/youtube-embed-contract.md.
  */
 @Suppress("unused")
 val youTubeEmbedPlayerPatch = patch(
     name = "YouTube embed player",
-    description = "Let JaecooApp show a YouTube video inside a launcher card (spike).",
+    description = "Let JaecooApp show YouTube lists and play videos inside a JLauncher card.",
     default = false,
 ) {
     compatibleWith(COMPATIBILITY_YOUTUBE_PREBUILT)
@@ -41,6 +43,14 @@ val youTubeEmbedPlayerPatch = patch(
                 manifest.createElement("service").apply {
                     setAttribute("android:name", SERVICE)
                     setAttribute("android:exported", "true")
+                },
+            )
+            application.appendChild(
+                manifest.createElement("activity").apply {
+                    setAttribute("android:name", ACCOUNT_PICK)
+                    setAttribute("android:exported", "true")
+                    setAttribute("android:excludeFromRecents", "true")
+                    setAttribute("android:theme", "@android:style/Theme.Translucent.NoTitleBar")
                 },
             )
         }

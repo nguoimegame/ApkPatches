@@ -7,6 +7,10 @@ android {
     buildFeatures {
         aidl = true
     }
+    lint {
+        // media3's NotificationUtil (unused here) trips this; YouTube itself holds the permission.
+        disable += "NotificationPermission"
+    }
     buildTypes {
         release {
             proguardFile("proguard-rules.pro")

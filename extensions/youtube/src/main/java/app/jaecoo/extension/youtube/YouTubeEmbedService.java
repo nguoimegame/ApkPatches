@@ -1,0 +1,414 @@
+package app.jaecoo.extension.youtube;
+
+import android.annotation.TargetApi;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.RemoteException;
+import android.util.DisplayMetrics;
+import android.util.Log;
+import android.view.Display;
+import android.view.SurfaceControlViewHost;
+import android.view.SurfaceView;
+import app.jaecoo.youtube.IYouTubeEmbed;
+import app.jaecoo.youtube.IYouTubeEmbedCallback;
+import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The YouTube card of JaecooApp's JLauncher, served from inside the patched YouTube: the card (list
+ * or small player) and the panel (large player) are two SurfaceControlViewHosts, sharing one
+ * {@link Playback}; {@link VideoRoute} decides which one draws the video. Only JaecooApp may call
+ * ({@link CallerGate}). Contract: ../JaecooApp/docs/youtube-embed-contract.md. Nothing here may
+ * crash YouTube: every Binder call catches everything.
+ */
+@TargetApi(Build.VERSION_CODES.R)
+public final class YouTubeEmbedService extends Service {
+
+    private static final long MAIN_TIMEOUT_MS = 5000;
+    private static final int THUMB_CACHE_BYTES = 8 * 1024 * 1024;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final VideoRoute route = new VideoRoute();
+
+    private Playback playback;
+    private Feed feed;
+    private ThumbLoader thumbs;
+    private IYouTubeEmbedCallback callback;
+    private IBinder.DeathRecipient death;
+
+    private SurfaceControlViewHost cardHost;
+    private CardUi card;
+    private SurfaceControlViewHost panelHost;
+    private PanelUi panel;
+
+    private final IYouTubeEmbed.Stub binder = new IYouTubeEmbed.Stub() {
+        @Override
+        public int apiVersion() {
+            return EmbedContract.API_VERSION;
+        }
+
+        @Override
+        public Bundle attach(int surface, IBinder hostToken, int displayId, int width, int height, Bundle hostConfig,
+                             IYouTubeEmbedCallback cb) {
+            if (!CallerGate.allowed(YouTubeEmbedService.this)) {
+                return new Bundle();
+            }
+            Bundle out = onMain(() -> doAttach(surface, hostToken, displayId, width, height, hostConfig, cb));
+            return out == null ? new Bundle() : out;
+        }
+
+        @Override
+        public void relayout(int surface, int width, int height, Bundle hostConfig) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> doRelayout(surface, width, height, hostConfig));
+            }
+        }
+
+        @Override
+        public void detach(int surface) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> doDetach(surface));
+            }
+        }
+
+        @Override
+        public void setPanelOpen(boolean open) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> {
+                    route.panelOpen(open);
+                    applyRoute();
+                });
+            }
+        }
+
+        @Override
+        public void stop() {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> {
+                    if (playback != null) {
+                        playback.stop();
+                    }
+                });
+            }
+        }
+
+        @Override
+        public void pause() {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> {
+                    if (playback != null) {
+                        playback.pause();
+                    }
+                });
+            }
+        }
+    };
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        post(this::releaseAll);
+        return false;
+    }
+
+    @Override
+    public void onDestroy() {
+        releaseAll();
+        super.onDestroy();
+    }
+
+    // --- main thread ---
+
+    private Bundle doAttach(int surface, IBinder hostToken, int displayId, int width, int height, Bundle config,
+                            IYouTubeEmbedCallback cb) {
+        setCallback(cb);
+        ensureCore();
+        releaseSurface(surface);
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        Display display = dm.getDisplay(displayId);
+        if (display == null) {
+            display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+        }
+        Context ui = displayContext(display);
+        UiTheme theme = UiTheme.from(config, ui.getResources().getDisplayMetrics().density);
+        SurfaceControlViewHost host = new SurfaceControlViewHost(ui, display, hostToken);
+        if (surface == EmbedContract.SURFACE_PANEL) {
+            panel = new PanelUi(ui, theme, playback);
+            host.setView(panel.root(), width, height);
+            panelHost = host;
+            panel.setTicking(true);
+        } else {
+            card = new CardUi(ui, theme, feed, thumbs, cardActions());
+            card.setOnVideoTap(v -> playback.toggle());
+            host.setView(card.root(), width, height);
+            cardHost = host;
+        }
+        route.attached(surface);
+        applyRoute();
+        Log.i(Embed.TAG, "attached surface=" + surface + " " + width + "x" + height);
+        Bundle out = new Bundle();
+        out.putParcelable(EmbedContract.KEY_SURFACE_PACKAGE, host.getSurfacePackage());
+        return out;
+    }
+
+    private void doRelayout(int surface, int width, int height, Bundle config) {
+        if (surface == EmbedContract.SURFACE_PANEL) {
+            if (panelHost != null) {
+                panelHost.relayout(width, height);
+            }
+        } else if (cardHost != null) {
+            cardHost.relayout(width, height);
+            if (card != null && config != null) {
+                card.setTheme(UiTheme.from(config, card.root().getResources().getDisplayMetrics().density));
+            }
+        }
+    }
+
+    private void doDetach(int surface) {
+        releaseSurface(surface);
+        route.detached(surface);
+        applyRoute();
+    }
+
+    private void releaseSurface(int surface) {
+        if (surface == EmbedContract.SURFACE_PANEL) {
+            if (panel != null) {
+                panel.setTicking(false);
+            }
+            if (panelHost != null) {
+                panelHost.release();
+            }
+            panelHost = null;
+            panel = null;
+        } else {
+            if (card != null) {
+                card.release();
+            }
+            if (cardHost != null) {
+                cardHost.release();
+            }
+            cardHost = null;
+            card = null;
+        }
+    }
+
+    /** Puts the video on the surface the route names, and the card on its list or player. */
+    private void applyRoute() {
+        if (playback == null) {
+            return;
+        }
+        int target = route.target();
+        SurfaceView view = null;
+        if (target == EmbedContract.SURFACE_PANEL && panel != null) {
+            view = panel.videoView();
+        } else if (target == EmbedContract.SURFACE_CARD && card != null) {
+            view = card.videoView();
+        }
+        playback.setVideoView(view);
+        if (route.shouldPause()) {
+            playback.pause();
+        }
+        if (card != null) {
+            if (route.cardShowsList()) {
+                card.showList();
+            } else {
+                card.showPlayer();
+            }
+        }
+        if (panel != null) {
+            panel.update();
+        }
+    }
+
+    private CardUi.Actions cardActions() {
+        return new CardUi.Actions() {
+            @Override
+            public void onPlay(String videoId) {
+                playback.play(videoId);
+            }
+
+            @Override
+            public void onBackToList() {
+                playback.stop();
+            }
+
+            @Override
+            public void onLongPress() {
+                IYouTubeEmbedCallback cb = callback;
+                if (cb != null) {
+                    try {
+                        cb.onLongPress();
+                    } catch (RemoteException ignored) {
+                        // host gone
+                    }
+                }
+            }
+
+            @Override
+            public void onSignIn() {
+                IYouTubeEmbedCallback cb = callback;
+                if (cb != null) {
+                    try {
+                        cb.onSignInRequested();
+                    } catch (RemoteException ignored) {
+                        // host gone
+                    }
+                }
+            }
+        };
+    }
+
+    private void ensureCore() {
+        if (playback != null) {
+            return;
+        }
+        thumbs = new ThumbLoader(THUMB_CACHE_BYTES);
+        Locale locale = Locale.getDefault();
+        String country = locale.getCountry().isEmpty() ? "US" : locale.getCountry();
+        feed = new Feed(getCacheDir(), versionName(), locale.getLanguage(), country, new Auth(this),
+            new HttpTransport(), System::currentTimeMillis);
+        playback = new Playback(this, new Playback.Listener() {
+            @Override
+            public void onState(int state, String videoId, String title) {
+                route.playing(videoId != null);
+                applyRoute();
+                IYouTubeEmbedCallback cb = callback;
+                if (cb != null) {
+                    try {
+                        cb.onState(state, videoId, title);
+                    } catch (RemoteException ignored) {
+                        // host gone
+                    }
+                }
+            }
+
+            @Override
+            public void onError(int code) {
+                if (card != null) {
+                    card.showError(code);
+                }
+                IYouTubeEmbedCallback cb = callback;
+                if (cb != null) {
+                    try {
+                        cb.onError(code);
+                    } catch (RemoteException ignored) {
+                        // host gone
+                    }
+                }
+            }
+
+            @Override
+            public void onVideoSize(int width, int height) {
+                if (card != null) {
+                    card.onVideoSize(width, height);
+                }
+                if (panel != null) {
+                    panel.onVideoSize(width, height);
+                }
+            }
+        });
+    }
+
+    private void setCallback(IYouTubeEmbedCallback cb) {
+        if (cb == null || (callback != null && callback.asBinder() == cb.asBinder())) {
+            return;
+        }
+        unlinkCallback();
+        callback = cb;
+        death = () -> post(this::releaseAll);
+        try {
+            cb.asBinder().linkToDeath(death, 0);
+        } catch (RemoteException e) {
+            post(this::releaseAll);
+        }
+    }
+
+    private void unlinkCallback() {
+        if (callback != null && death != null) {
+            try {
+                callback.asBinder().unlinkToDeath(death, 0);
+            } catch (Throwable ignored) {
+                // already dead
+            }
+        }
+        callback = null;
+        death = null;
+    }
+
+    private void releaseAll() {
+        try {
+            doDetach(EmbedContract.SURFACE_PANEL);
+            doDetach(EmbedContract.SURFACE_CARD);
+            route.panelOpen(false);
+            if (playback != null) {
+                playback.release();
+                playback = null;
+            }
+            if (thumbs != null) {
+                thumbs.release();
+                thumbs = null;
+            }
+            feed = null;
+            unlinkCallback();
+        } catch (Throwable t) {
+            Log.w(Embed.TAG, "release failed", t);
+        }
+    }
+
+    /** The display's own context at its real density, whatever density YouTube's activities use. */
+    private Context displayContext(Display display) {
+        Context ctx = createDisplayContext(display);
+        DisplayMetrics real = new DisplayMetrics();
+        display.getRealMetrics(real);
+        Configuration config = new Configuration(ctx.getResources().getConfiguration());
+        config.densityDpi = real.densityDpi;
+        return ctx.createConfigurationContext(config);
+    }
+
+    private String versionName() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v == null ? "21.35.448" : v;
+        } catch (Throwable t) {
+            return "21.35.448";
+        }
+    }
+
+    private void post(Runnable r) {
+        main.post(() -> {
+            try {
+                r.run();
+            } catch (Throwable t) {
+                Log.w(Embed.TAG, "embed call failed", t);
+            }
+        });
+    }
+
+    private <T> T onMain(Callable<T> block) {
+        try {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return block.call();
+            }
+            FutureTask<T> task = new FutureTask<>(block);
+            main.post(task);
+            return task.get(MAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            Log.w(Embed.TAG, "embed call failed", t);
+            return null;
+        }
+    }
+}

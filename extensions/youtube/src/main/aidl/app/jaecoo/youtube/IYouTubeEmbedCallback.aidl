@@ -11,4 +11,8 @@ oneway interface IYouTubeEmbedCallback {
 
     // Long press inside the card: JaecooApp enters card edit mode.
     void onLongPress();
+
+    // "Sign in" tapped in the card: JaecooApp starts YouTube's AccountPickActivity (a service in the
+    // background may not start activities itself).
+    void onSignInRequested();
 }
