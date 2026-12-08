@@ -4,6 +4,9 @@ extension {
 
 android {
     namespace = "app.jaecoo.extension.youtube"
+    buildFeatures {
+        aidl = true
+    }
     buildTypes {
         release {
             proguardFile("proguard-rules.pro")

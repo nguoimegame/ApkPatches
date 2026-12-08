@@ -1,0 +1,39 @@
+// Contract between JaecooApp and the patched YouTube, see docs/youtube-embed-contract.md.
+// Both repositories hold an identical copy of this file; change both together.
+package app.jaecoo.youtube;
+
+import android.os.Bundle;
+import android.os.IBinder;
+import app.jaecoo.youtube.IYouTubeEmbedCallback;
+
+// Served by the patched YouTube: a video list and a player for a JLauncher card, and a larger
+// player for the panel, drawn by YouTube and shown inside JaecooApp through SurfaceControlViewHost.
+// One player is shared by both surfaces; only JaecooApp (com.example.jaecooapp) may call.
+interface IYouTubeEmbed {
+    int apiVersion(); // 1
+
+    // surface: 0 = card, 1 = panel. Returns a Bundle holding the SurfacePackage under
+    // "surface_package" (empty Bundle when the caller is refused).
+    Bundle attach(
+        int surface,
+        IBinder hostToken,
+        int displayId,
+        int width,
+        int height,
+        in Bundle hostConfig,
+        IYouTubeEmbedCallback callback
+    );
+
+    void relayout(int surface, int width, int height, in Bundle hostConfig);
+
+    void detach(int surface);
+
+    // true: the video moves to the panel and the card shows the list; false: back to the card.
+    void setPanelOpen(boolean open);
+
+    // Stops playback; the card shows the list.
+    void stop();
+
+    // Pauses playback (JLauncher covered or hidden).
+    void pause();
+}
