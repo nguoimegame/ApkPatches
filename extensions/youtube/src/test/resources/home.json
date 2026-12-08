@@ -1,0 +1,16 @@
+{"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
+ "contents":[{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[
+  {"gridVideoRenderer":{"videoId":"AAAAAAAAAA1","title":{"runs":[{"text":"First video"}]},
+   "shortBylineText":{"runs":[{"text":"Channel One"}]},"lengthText":{"runs":[{"text":"5:03"}]},
+   "publishedTimeText":{"runs":[{"text":"2 days ago"}]},
+   "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg","width":480,"height":360}]}}},
+  {"gridRadioRenderer":{"playlistId":"RDxyz","title":{"runs":[{"text":"Mix"}]},
+   "navigationEndpoint":{"watchEndpoint":{"videoId":"MIXMIXMIX01"}}}},
+  {"gridVideoRenderer":{"videoId":"AAAAAAAAAA2","title":{"simpleText":"Second video"},
+   "shortBylineText":{"runs":[{"text":"Channel Two"}]},"lengthText":{"simpleText":"1:02:03"},
+   "thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/AAAAAAAAAA2/default.jpg","width":120,"height":90},
+                              {"url":"https://i.ytimg.com/vi/AAAAAAAAAA2/mqdefault.jpg","width":320,"height":180},
+                              {"url":"https://i.ytimg.com/vi/AAAAAAAAAA2/sddefault.jpg","width":640,"height":480}]}}}
+ ]}}}}],
+ "continuations":[{"nextContinuationData":{"continuation":"NEXT_HOME"}},{"reloadContinuationData":{"continuation":"RELOAD"}}]
+}}}}]}}}

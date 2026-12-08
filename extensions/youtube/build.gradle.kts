@@ -19,4 +19,6 @@ dependencies {
     // classes). Built by tools/media3-relocate; the jar is not committed.
     implementation(files("libs/media3-relocated.jar"))
     testImplementation(libs.junit)
+    // Real org.json for JVM tests (android.jar only has stubs).
+    testImplementation("org.json:json:20240303")
 }
