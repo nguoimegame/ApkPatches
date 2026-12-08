@@ -31,4 +31,11 @@ public class UiThemeTest {
         // A wide card 556x228 and a 16:9 video: the width fills, top and bottom are cut.
         assertArrayEquals(new int[] {556, 313}, UiTheme.box(556, 228, 1280, 720, true));
     }
+
+    @Test
+    public void theHostCornerIsKeptAndNeverNegative() {
+        assertEquals(24f, UiTheme.clampCorner(24f), 0f);
+        assertEquals(0f, UiTheme.clampCorner(-3f), 0f);
+        assertEquals(0f, UiTheme.clampCorner(Float.NaN), 0f);
+    }
 }

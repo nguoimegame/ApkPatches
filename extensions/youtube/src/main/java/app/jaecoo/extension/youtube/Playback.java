@@ -4,7 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import app.jaecoo.media3.common.AudioAttributes;
 import app.jaecoo.media3.common.C;
 import app.jaecoo.media3.common.MediaItem;
@@ -20,7 +20,7 @@ import java.util.concurrent.Executors;
 
 /**
  * The one player of the embed: the H.264 video and AAC audio streams merged in a relocated
- * ExoPlayer (app.jaecoo.media3), drawn into whichever SurfaceView {@link #setVideoView} names, so
+ * ExoPlayer (app.jaecoo.media3), drawn into whichever TextureView {@link #setVideoView} names, so
  * moving the video between the card and the panel never reloads it. All methods on the main thread.
  */
 final class Playback {
@@ -40,7 +40,7 @@ final class Playback {
     private final MorpheStreams streams = new MorpheStreams();
 
     private ExoPlayer player;
-    private SurfaceView view;
+    private TextureView view;
     private String videoId;
     private String title = "";
     private int state = EmbedContract.STATE_IDLE;
@@ -155,7 +155,7 @@ final class Playback {
     }
 
     /** Draws the video into [target]; null takes it off every surface (the sound keeps going). */
-    void setVideoView(SurfaceView target) {
+    void setVideoView(TextureView target) {
         if (target == view) {
             return;
         }
@@ -166,7 +166,7 @@ final class Playback {
         if (target == null) {
             player.clearVideoSurface();
         } else {
-            player.setVideoSurfaceView(target);
+            player.setVideoTextureView(target);
         }
     }
 
@@ -214,7 +214,7 @@ final class Playback {
         // A card must not switch the head unit's refresh rate: that blacks out the whole screen.
         p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF);
         if (view != null) {
-            p.setVideoSurfaceView(view);
+            p.setVideoTextureView(view);
         }
         p.addListener(new Player.Listener() {
             @Override

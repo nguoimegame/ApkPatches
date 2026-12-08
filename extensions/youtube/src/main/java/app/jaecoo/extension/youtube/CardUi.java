@@ -10,7 +10,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
@@ -71,7 +71,7 @@ final class CardUi {
     private final ProgressBar spinner;
     private final TextView message;
     private final FrameLayout playerPane;
-    private final SurfaceView video;
+    private final TextureView video;
     private final ImageView back;
     private final Adapter adapter = new Adapter();
 
@@ -97,6 +97,8 @@ final class CardUi {
 
         listPane = new LinearLayout(context);
         listPane.setOrientation(LinearLayout.VERTICAL);
+        // The list keeps off the card's edge; the playing video fills it to the round corners.
+        listPane.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), 0);
         LinearLayout tabs = new LinearLayout(context);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(0, 0, 0, theme.dp(2));
@@ -164,7 +166,7 @@ final class CardUi {
 
         playerPane = new FrameLayout(context);
         playerPane.setBackgroundColor(Color.BLACK);
-        video = new SurfaceView(context);
+        video = new TextureView(context);
         playerPane.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         View touch = new View(context);
         touch.setOnLongClickListener(longPress);
@@ -195,7 +197,7 @@ final class CardUi {
         return root;
     }
 
-    SurfaceView videoView() {
+    TextureView videoView() {
         return video;
     }
 
@@ -367,6 +369,7 @@ final class CardUi {
 
     private void applyTheme() {
         root.setBackgroundColor(theme.background);
+        theme.round(root);
         ((Glyph) refresh.getDrawable()).setColor(theme.secondary);
         ((Glyph) expand.getDrawable()).setColor(theme.text);
         for (int i = 0; i < tabViews.length; i++) {

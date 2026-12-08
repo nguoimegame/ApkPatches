@@ -29,6 +29,8 @@ public final class EmbedContract {
     public static final String CONFIG_LOCALE = "locale";
     /** Optional float: the host's text size over the embedded UI's own (1 when missing). */
     public static final String CONFIG_SCALE = "scale";
+    /** Optional: the host's corner radius in px; the card and panel round their corners to it. */
+    public static final String CONFIG_CORNER = "corner";
 
     /** The only package allowed to call the embed service. */
     public static final String HOST_PACKAGE = "com.example.jaecooapp";

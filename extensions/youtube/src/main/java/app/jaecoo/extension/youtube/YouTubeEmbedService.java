@@ -16,7 +16,7 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
 import android.view.SurfaceControlViewHost;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import app.jaecoo.youtube.IYouTubeEmbed;
 import app.jaecoo.youtube.IYouTubeEmbedCallback;
 import java.util.Locale;
@@ -178,6 +178,9 @@ public final class YouTubeEmbedService extends Service {
             if (panelHost != null) {
                 panelHost.relayout(width, height);
             }
+            if (panel != null && config != null) {
+                panel.setTheme(UiTheme.from(config, panel.root().getResources().getDisplayMetrics().density));
+            }
         } else if (cardHost != null) {
             cardHost.relayout(width, height);
             if (card != null && config != null) {
@@ -220,7 +223,7 @@ public final class YouTubeEmbedService extends Service {
             return;
         }
         int target = route.target();
-        SurfaceView view = null;
+        TextureView view = null;
         if (target == EmbedContract.SURFACE_PANEL && panel != null) {
             view = panel.videoView();
         } else if (target == EmbedContract.SURFACE_CARD && card != null) {

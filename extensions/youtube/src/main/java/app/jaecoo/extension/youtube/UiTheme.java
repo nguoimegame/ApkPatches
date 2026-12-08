@@ -3,8 +3,9 @@ package app.jaecoo.extension.youtube;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.view.SurfaceView;
+import android.graphics.Outline;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import java.util.Locale;
@@ -27,8 +28,11 @@ final class UiTheme {
     final float density;
     /** The host's text size over ours: every size of the embedded UI is multiplied by it. */
     final float scale;
+    /** The host's corner radius in px: the embedded UI rounds its corners to match the card. */
+    final float corner;
 
-    private UiTheme(boolean night, int background, int text, int accent, boolean vietnamese, float density, float scale) {
+    private UiTheme(boolean night, int background, int text, int accent, boolean vietnamese, float density, float scale,
+                    float corner) {
         this.night = night;
         this.background = background;
         this.text = text;
@@ -37,6 +41,7 @@ final class UiTheme {
         this.vietnamese = vietnamese;
         this.density = density;
         this.scale = scale;
+        this.corner = corner;
     }
 
     static UiTheme from(Bundle config, float density) {
@@ -49,7 +54,8 @@ final class UiTheme {
             c.getInt(EmbedContract.CONFIG_ACCENT, DEFAULT_ACCENT),
             locale.startsWith("vi"),
             density,
-            clampScale(c.getFloat(EmbedContract.CONFIG_SCALE, 1f)));
+            clampScale(c.getFloat(EmbedContract.CONFIG_SCALE, 1f)),
+            clampCorner(c.getFloat(EmbedContract.CONFIG_CORNER, 0f)));
     }
 
     int dp(float value) {
@@ -89,6 +95,24 @@ final class UiTheme {
         return b;
     }
 
+    /** The host's corner radius; missing, broken or negative is 0 (square). */
+    static float clampCorner(float corner) {
+        return corner > 0f ? corner : 0f;
+    }
+
+    /** Clips [view] (and the video in it, a TextureView) to this theme's round corners. */
+    void round(View view) {
+        final float radius = corner;
+        view.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+            }
+        });
+        view.setClipToOutline(radius > 0f);
+        view.invalidateOutline();
+    }
+
     String t(String vi, String en) {
         return vietnamese ? vi : en;
     }
@@ -105,16 +129,16 @@ final class UiTheme {
     }
 
     /** Sizes [video] to the largest [w]x[h] box that fits its parent, centred. */
-    static void fit(SurfaceView video, int w, int h) {
+    static void fit(View video, int w, int h) {
         size(video, w, h, false);
     }
 
     /** Sizes [video] to the smallest [w]x[h] box that fills its parent, centred and cut. */
-    static void cover(SurfaceView video, int w, int h) {
+    static void cover(View video, int w, int h) {
         size(video, w, h, true);
     }
 
-    private static void size(SurfaceView video, int w, int h, boolean cover) {
+    private static void size(View video, int w, int h, boolean cover) {
         if (w <= 0 || h <= 0 || !(video.getParent() instanceof View)) {
             return;
         }

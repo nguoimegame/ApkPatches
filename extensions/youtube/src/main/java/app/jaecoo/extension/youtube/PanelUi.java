@@ -10,7 +10,7 @@ import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -40,7 +40,7 @@ final class PanelUi {
     private final Playback playback;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FrameLayout root;
-    private final SurfaceView video;
+    private final TextureView video;
     private final TextView empty;
     private final LinearLayout topBar;
     private final LinearLayout controls;
@@ -69,8 +69,9 @@ final class PanelUi {
         this.playback = playback;
         root = new FrameLayout(context);
         root.setBackgroundColor(Color.BLACK);
+        theme.round(root);
 
-        video = new SurfaceView(context);
+        video = new TextureView(context);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         View touch = new View(context);
         root.addView(touch, new FrameLayout.LayoutParams(-1, -1));
@@ -162,7 +163,12 @@ final class PanelUi {
         return root;
     }
 
-    SurfaceView videoView() {
+    /** The host's look changed: only the corners follow it (the player stays black and white). */
+    void setTheme(UiTheme theme) {
+        theme.round(root);
+    }
+
+    TextureView videoView() {
         return video;
     }
 
