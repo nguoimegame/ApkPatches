@@ -21,8 +21,6 @@ import app.jaecoo.youtube.IYouTubeEmbed;
 import app.jaecoo.youtube.IYouTubeEmbedCallback;
 import java.util.Locale;
 import java.util.concurrent.Callable;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The YouTube card of JaecooApp's JLauncher, served from inside the patched YouTube: the card (list
@@ -38,6 +36,8 @@ public final class YouTubeEmbedService extends Service {
     private static final int THUMB_CACHE_BYTES = 8 * 1024 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Main thread only: no attach may start the player again after onDestroy. */
+    private boolean destroyed;
     private final VideoRoute route = new VideoRoute();
 
     private Playback playback;
@@ -127,6 +127,7 @@ public final class YouTubeEmbedService extends Service {
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         releaseAll();
         super.onDestroy();
     }
@@ -135,6 +136,9 @@ public final class YouTubeEmbedService extends Service {
 
     private Bundle doAttach(int surface, IBinder hostToken, int displayId, int width, int height, Bundle config,
                             IYouTubeEmbedCallback cb) {
+        if (destroyed) {
+            return null;
+        }
         setCallback(cb);
         ensureCore();
         releaseSurface(surface);
@@ -403,9 +407,11 @@ public final class YouTubeEmbedService extends Service {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 return block.call();
             }
-            FutureTask<T> task = new FutureTask<>(block);
-            main.post(task);
-            return task.get(MAIN_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            T out = MainCall.await(main::post, block, MAIN_TIMEOUT_MS);
+            if (out == null) {
+                Log.w(Embed.TAG, "embed call timed out or gave nothing");
+            }
+            return out;
         } catch (Throwable t) {
             Log.w(Embed.TAG, "embed call failed", t);
             return null;

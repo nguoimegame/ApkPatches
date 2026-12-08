@@ -107,7 +107,18 @@ final class Feed {
         return new String[] {"continuation", token};
     }
 
+    /** Any unexpected failure (a runtime error from the connection, no memory for a huge reply) is a network error, never a crash. */
     private FeedPage request(String[] key) throws FeedError {
+        try {
+            return requestOnce(key);
+        } catch (FeedError e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK, t);
+        }
+    }
+
+    private FeedPage requestOnce(String[] key) throws FeedError {
         byte[] body = body(key);
         String token = tokens.token();
         Response response = post(body, token);

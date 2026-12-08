@@ -269,6 +269,15 @@ final class CardUi {
                         failed(e.code);
                     }
                 });
+            } catch (Throwable t) {
+                // Never let the loader thread kill YouTube.
+                Log.w(Embed.TAG, "list " + browseId + " failed: " + t.getClass().getSimpleName());
+                main.post(() -> {
+                    if (gen == loadGeneration) {
+                        loaded();
+                        failed(EmbedContract.ERROR_NETWORK);
+                    }
+                });
             }
         });
     }
@@ -291,7 +300,8 @@ final class CardUi {
                         continuation = page.continuation;
                     }
                 });
-            } catch (FeedError e) {
+            } catch (Throwable t) {
+                // A FeedError or anything unexpected: stop paging, never kill YouTube.
                 main.post(() -> {
                     if (gen == loadGeneration) {
                         loaded();

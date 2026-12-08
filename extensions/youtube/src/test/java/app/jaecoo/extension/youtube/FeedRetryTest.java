@@ -49,6 +49,12 @@ public class FeedRetryTest {
         if (next instanceof IOException) {
             throw (IOException) next;
         }
+        if (next instanceof RuntimeException) {
+            throw (RuntimeException) next;
+        }
+        if (next instanceof Error) {
+            throw (Error) next;
+        }
         return (Feed.Response) next;
     };
 
@@ -91,6 +97,28 @@ public class FeedRetryTest {
         replies.add(new IOException("offline"));
         try {
             feed().load(Feed.HOME, false);
+            fail();
+        } catch (FeedError e) {
+            assertEquals(EmbedContract.ERROR_NETWORK, e.code);
+        }
+    }
+
+    @Test
+    public void anUnexpectedRuntimeFailureIsNetworkNotACrash() {
+        replies.add(new IllegalStateException("bad connection state"));
+        try {
+            feed().load(Feed.HOME, true);
+            fail();
+        } catch (FeedError e) {
+            assertEquals(EmbedContract.ERROR_NETWORK, e.code);
+        }
+    }
+
+    @Test
+    public void runningOutOfMemoryOnAHugeReplyIsNetworkNotACrash() {
+        replies.add(new OutOfMemoryError("huge reply"));
+        try {
+            feed().more("cont");
             fail();
         } catch (FeedError e) {
             assertEquals(EmbedContract.ERROR_NETWORK, e.code);
