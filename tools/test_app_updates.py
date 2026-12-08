@@ -92,6 +92,10 @@ class ParseTest(unittest.TestCase):
         # The store ships our patched YouTube Morphe; syncing would overwrite it with vanced.to's build.
         self.assertNotIn('morphe-youtube', app_updates.SOURCES)
 
+    def test_microg_is_not_synced(self):
+        # MicroG RE is pinned manually in apps.json rather than auto-updated daily.
+        self.assertNotIn('microg', app_updates.SOURCES)
+
     def test_parse_vanced_page_prefers_arm64_primary(self):
         html = _vanced_page('https://github.com', [
             ('2026-48', ARMV7, '21.30.216', 'armeabi-v7a'),
@@ -301,36 +305,38 @@ class LocalHttpTest(unittest.TestCase):
         self.assertEqual(results['revanced-youtube-music']['status'], 'missing')
         self.assertEqual(len(self._read_apps()), 1)
 
-    def test_microg_selects_icon_arm64_v8a_asset(self):
+    def test_resolve_github_selects_asset_by_regex(self):
         apk = _apk('app.revanced.android.gms', '7.4.0', 21)
         url = self._publish_microg('7.4.0', apk)
-        self._write_apps([
-            {'id': 'microg', 'name': 'MicroG', 'packageName': 'app.revanced.android.gms',
-             'version': '0.3.13.2.250932', 'downloadUrl': 'https://example.com/old.apk', 'fileSize': '100.7 MB'},
-        ])
-        rc, results, msg = self._main('--app', 'microg')
-        self.assertEqual(rc, 0, results)
-        self.assertEqual(results['microg']['status'], 'updated')
-        entry = self._read_apps()[0]
-        self.assertEqual((entry['version'], entry['downloadUrl'], entry['sha256']),
+        latest = app_updates.resolve_github(
+            'MorpheApp/MicroG-RE',
+            asset_re=r'^microg-.+-icon-arm64-v8a\.apk$',
+            github_web=self.base,
+            github_api=self.base + '/api',
+        )
+        self.assertEqual((latest['version'], latest['downloadUrl'], latest['sha256']),
                          ('7.4.0', url, hashlib.sha256(apk).hexdigest()))
-        self.assertEqual(msg, 'chore(apps): update microg 7.4.0')
 
-    def test_microg_fails_when_arm64_icon_missing_or_ambiguous(self):
+    def test_resolve_github_regex_fails_when_missing_or_ambiguous(self):
         apk = _apk('app.revanced.android.gms', '7.4.0', 21)
-        self._write_apps([
-            {'id': 'microg', 'packageName': 'app.revanced.android.gms', 'version': '0.3.13', 'downloadUrl': 'x'},
-        ])
         self._publish_microg('7.4.0', apk, names=['microg-7.4.0-noicon-arm64-v8a.apk', 'microg-7.4.0.apk'])
-        rc, results, _ = self._main('--app', 'microg')
-        self.assertEqual(rc, 3)
-        self.assertIn('no asset matching', results['microg']['message'])
+        with self.assertRaisesRegex(app_updates.SourceError, 'no asset matching'):
+            app_updates.resolve_github(
+                'MorpheApp/MicroG-RE',
+                asset_re=r'^microg-.+-icon-arm64-v8a\.apk$',
+                github_web=self.base,
+                github_api=self.base + '/api',
+            )
 
         self._publish_microg('7.4.0', apk, names=[
             'microg-7.4.0-icon-arm64-v8a.apk', 'microg-7.4.0-hw-icon-arm64-v8a.apk'])
-        rc, results, _ = self._main('--app', 'microg')
-        self.assertEqual(rc, 3)
-        self.assertIn('multiple assets matching', results['microg']['message'])
+        with self.assertRaisesRegex(app_updates.SourceError, 'multiple assets matching'):
+            app_updates.resolve_github(
+                'MorpheApp/MicroG-RE',
+                asset_re=r'^microg-.+-icon-arm64-v8a\.apk$',
+                github_web=self.base,
+                github_api=self.base + '/api',
+            )
 
 
 if __name__ == '__main__':

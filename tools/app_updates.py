@@ -4,7 +4,6 @@ These apps are not patched by ApkPatches: the store links straight to the source
 URL. The script only refreshes `version`, `downloadUrl`, `fileSize` and `sha256` of each entry.
 
 Sources:
-  microg                  https://github.com/MorpheApp/MicroG-RE/releases (latest, *-icon-arm64-v8a.apk)
   revanced-youtube        https://vanced.to/youtube-revanced
   revanced-youtube-music  https://vanced.to/revanced-youtube-music
   morphe-youtube-music    https://vanced.to/morphe-youtube-music
@@ -48,8 +47,6 @@ VANCED_REPO = 'vancedto/vanced.to'
 
 # apps.json id -> source
 SOURCES = {
-    'microg': {'kind': 'github', 'repo': 'MorpheApp/MicroG-RE',
-               'asset_re': r'^microg-.+-icon-arm64-v8a\.apk$'},
     'revanced-youtube': {'kind': 'vanced', 'slug': 'youtube-revanced'},
     'revanced-youtube-music': {'kind': 'vanced', 'slug': 'revanced-youtube-music'},
     'morphe-youtube-music': {'kind': 'vanced', 'slug': 'morphe-youtube-music'},
