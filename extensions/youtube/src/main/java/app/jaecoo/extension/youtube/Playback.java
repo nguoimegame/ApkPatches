@@ -15,13 +15,16 @@ import app.jaecoo.media3.datasource.DefaultHttpDataSource;
 import app.jaecoo.media3.exoplayer.ExoPlayer;
 import app.jaecoo.media3.exoplayer.source.MergingMediaSource;
 import app.jaecoo.media3.exoplayer.source.ProgressiveMediaSource;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * The one player of the embed: the H.264 video and AAC audio streams merged in a relocated
  * ExoPlayer (app.jaecoo.media3), drawn into whichever TextureView {@link #setVideoView} names, so
- * moving the video between the card and the panel never reloads it. All methods on the main thread.
+ * moving the video between the card and the panel never reloads it. A {@link PlayQueue} holds the
+ * list the video was picked from: next and previous walk it, and a video that ends plays the next.
+ * All methods on the main thread.
  */
 final class Playback {
 
@@ -38,6 +41,7 @@ final class Playback {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService fetcher = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-fetch"));
     private final MorpheStreams streams = new MorpheStreams();
+    private final PlayQueue queue = new PlayQueue();
 
     private ExoPlayer player;
     private TextureView view;
@@ -79,15 +83,59 @@ final class Playback {
         return d == C.TIME_UNSET ? 0 : d;
     }
 
-    /** Loads [id] and plays it; a video already playing stops first. */
-    void play(String id) {
+    boolean hasNext() {
+        return queue.hasNext();
+    }
+
+    boolean hasPrevious() {
+        return queue.hasPrevious();
+    }
+
+    /** Plays [ids] from [index]; next, previous and the end of a video walk the rest. */
+    void play(List<String> ids, int index) {
+        queue.set(ids, index);
+        load(queue.current());
+    }
+
+    /** The next video of the queue; false (nothing changes) at its end. */
+    boolean next() {
+        String id = queue.next();
+        if (id == null) {
+            return false;
+        }
+        load(id);
+        return true;
+    }
+
+    /** The previous video of the queue; false (nothing changes) at its start. */
+    boolean previous() {
+        String id = queue.previous();
+        if (id == null) {
+            return false;
+        }
+        load(id);
+        return true;
+    }
+
+    /**
+     * Loads [id] and plays it. A video already playing gives way without passing through idle, so the
+     * card stays on its player and the panel stays open between two videos.
+     */
+    private void load(String id) {
         if (id == null) {
             return;
         }
-        stop();
+        generation++;
+        // videoId null keeps the player's listener quiet while the old video stops.
+        videoId = null;
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
+        fetcher.execute(streams::clear);
         videoId = id;
         title = "";
-        final int gen = ++generation;
+        final int gen = generation;
         setState(EmbedContract.STATE_LOADING);
         fetcher.execute(() -> {
             long t0 = System.currentTimeMillis();
@@ -113,7 +161,14 @@ final class Playback {
     }
 
     void toggle() {
-        if (player != null) {
+        if (player == null) {
+            return;
+        }
+        if (player.getPlaybackState() == Player.STATE_ENDED) {
+            // The last video of the queue ended: play it again.
+            player.seekTo(0);
+            player.setPlayWhenReady(true);
+        } else {
             player.setPlayWhenReady(!player.getPlayWhenReady());
         }
     }
@@ -138,9 +193,10 @@ final class Playback {
         }
     }
 
-    /** Stops and forgets the video. */
+    /** Stops and forgets the video and its queue. */
     void stop() {
         generation++;
+        queue.clear();
         if (player != null) {
             player.stop();
             player.clearMediaItems();
@@ -231,8 +287,20 @@ final class Playback {
 
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (videoId != null && playbackState == Player.STATE_BUFFERING) {
+                if (videoId == null) {
+                    return;
+                }
+                if (playbackState == Player.STATE_BUFFERING) {
                     setState(EmbedContract.STATE_LOADING);
+                } else if (playbackState == Player.STATE_ENDED) {
+                    // Not from inside the player's own callback; the generation drops a stale end. At the
+                    // end of the queue the video stays ended (onIsPlayingChanged already said paused).
+                    final int gen = generation;
+                    main.post(() -> {
+                        if (gen == generation) {
+                            next();
+                        }
+                    });
                 }
             }
 

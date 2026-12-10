@@ -35,7 +35,12 @@ import java.util.concurrent.Executors;
 final class CardUi {
 
     interface Actions {
-        void onPlay(String videoId);
+        /** A video of the list was tapped: [ids] is the whole list, [index] the tapped one. */
+        void onPlay(List<String> ids, int index);
+
+        void onPrevious();
+
+        void onNext();
 
         void onBackToList();
 
@@ -73,6 +78,8 @@ final class CardUi {
     private final FrameLayout playerPane;
     private final TextureView video;
     private final ImageView back;
+    private final ImageView previous;
+    private final ImageView next;
     private final Adapter adapter = new Adapter();
 
     private int tab;
@@ -137,7 +144,7 @@ final class CardUi {
         list = new ListView(context);
         list.setDivider(null);
         list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> actions.onPlay(adapter.items.get(position).videoId));
+        list.setOnItemClickListener((parent, view, position, id) -> actions.onPlay(adapter.ids(), position));
         list.setOnItemLongClickListener((parent, view, position, id) -> {
             actions.onLongPress();
             return true;
@@ -181,6 +188,19 @@ final class CardUi {
         FrameLayout.LayoutParams expandPlayerLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.END);
         expandPlayerLp.setMargins(0, theme.dp(6), theme.dp(6), 0);
         playerPane.addView(playerExpand, expandPlayerLp);
+        previous = theme.icon(context, Glyph.Kind.PREVIOUS, Color.WHITE, 0x80000000, 34,
+            theme.t("Video trước", "Previous video"));
+        previous.setOnClickListener(v -> actions.onPrevious());
+        FrameLayout.LayoutParams previousLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.BOTTOM | Gravity.START);
+        previousLp.setMargins(theme.dp(6), 0, 0, theme.dp(6));
+        playerPane.addView(previous, previousLp);
+        next = theme.icon(context, Glyph.Kind.NEXT, Color.WHITE, 0x80000000, 34,
+            theme.t("Video tiếp theo", "Next video"));
+        next.setOnClickListener(v -> actions.onNext());
+        FrameLayout.LayoutParams nextLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.BOTTOM | Gravity.END);
+        nextLp.setMargins(0, 0, theme.dp(6), theme.dp(6));
+        playerPane.addView(next, nextLp);
+        setQueue(false, false);
         playerPane.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 main.post(() -> UiTheme.cover(video, videoW, videoH));
@@ -225,6 +245,12 @@ final class CardUi {
         videoW = w;
         videoH = h;
         UiTheme.cover(video, w, h);
+    }
+
+    /** Shows the previous and next buttons only where the queue has a video to go to. */
+    void setQueue(boolean hasPrevious, boolean hasNext) {
+        previous.setVisibility(hasPrevious ? View.VISIBLE : View.GONE);
+        next.setVisibility(hasNext ? View.VISIBLE : View.GONE);
     }
 
     /** While the panel is open the expand button collapses it. */
@@ -393,6 +419,14 @@ final class CardUi {
 
     private final class Adapter extends BaseAdapter {
         final List<FeedVideo> items = new ArrayList<>();
+
+        List<String> ids() {
+            List<String> out = new ArrayList<>(items.size());
+            for (FeedVideo v : items) {
+                out.add(v.videoId);
+            }
+            return out;
+        }
 
         void set(List<FeedVideo> videos) {
             items.clear();

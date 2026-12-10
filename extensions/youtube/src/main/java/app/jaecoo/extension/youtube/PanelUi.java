@@ -21,8 +21,8 @@ import java.util.Locale;
 
 /**
  * The panel's content: the video over the whole panel, and over it a title bar (title, collapse,
- * close) and controls (seek bar, time, back and forward 10 s, play/pause) that hide after a few
- * seconds while the video plays; a tap on the video shows or hides them. The whole panel is ours
+ * close) and controls (seek bar, time, previous and next video, back and forward 10 s, play/pause)
+ * that hide after a few seconds while the video plays; a tap on the video shows or hides them. The whole panel is ours
  * (contract v2): JaecooApp draws no buttons. Main thread only.
  */
 final class PanelUi {
@@ -48,6 +48,8 @@ final class PanelUi {
     private final SeekBar seek;
     private final TextView time;
     private final Glyph playPauseGlyph;
+    private final ImageView previous;
+    private final ImageView next;
     private boolean dragging;
     private boolean ticking;
     private long lastTouch;
@@ -138,6 +140,9 @@ final class PanelUi {
         time.setTextColor(0xD0FFFFFF);
         time.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(14));
         buttons.addView(time, new LinearLayout.LayoutParams(0, -2, 1f));
+        previous = control(context, theme, Glyph.Kind.PREVIOUS, 44, theme.t("Video trước", "Previous video"),
+            v -> playback.previous());
+        buttons.addView(previous);
         buttons.addView(control(context, theme, Glyph.Kind.REWIND, 44, theme.t("Lùi 10 giây", "Back 10 s"),
             v -> playback.seekBy(-SKIP_MS)));
         ImageView playPause = control(context, theme, Glyph.Kind.PAUSE, 56, theme.t("Phát / dừng", "Play / pause"),
@@ -146,6 +151,9 @@ final class PanelUi {
         buttons.addView(playPause);
         buttons.addView(control(context, theme, Glyph.Kind.FORWARD, 44, theme.t("Tới 10 giây", "Forward 10 s"),
             v -> playback.seekBy(SKIP_MS)));
+        next = control(context, theme, Glyph.Kind.NEXT, 44, theme.t("Video tiếp theo", "Next video"),
+            v -> playback.next());
+        buttons.addView(next);
         View right = new View(context);
         buttons.addView(right, new LinearLayout.LayoutParams(0, 1, 1f));
         controls.addView(buttons);
@@ -204,6 +212,13 @@ final class PanelUi {
         }
         time.setText(format(p) + " / " + format(d));
         playPauseGlyph.setKind(playing ? Glyph.Kind.PAUSE : Glyph.Kind.PLAY);
+        enable(previous, playback.hasPrevious());
+        enable(next, playback.hasNext());
+    }
+
+    private static void enable(View button, boolean on) {
+        button.setEnabled(on);
+        button.setAlpha(on ? 1f : 0.35f);
     }
 
     private void touched() {

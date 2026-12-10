@@ -16,7 +16,7 @@ import android.graphics.drawable.Drawable;
  */
 final class Glyph extends Drawable {
 
-    enum Kind { EXPAND, COLLAPSE, CLOSE, BACK, REFRESH, PLAY, PAUSE, REWIND, FORWARD }
+    enum Kind { EXPAND, COLLAPSE, CLOSE, BACK, REFRESH, PLAY, PAUSE, REWIND, FORWARD, PREVIOUS, NEXT }
 
     private Kind kind;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -109,6 +109,16 @@ final class Glyph extends Drawable {
             case FORWARD:
                 triangle(3, 6, 12, 12, 3, 18);
                 triangle(12, 6, 21, 12, 12, 18);
+                canvas.drawPath(path, fill);
+                break;
+            case PREVIOUS:
+                canvas.drawRoundRect(new RectF(5, 5, 8, 19), 1, 1, fill);
+                triangle(19, 5, 8.5f, 12, 19, 19);
+                canvas.drawPath(path, fill);
+                break;
+            case NEXT:
+                canvas.drawRoundRect(new RectF(16, 5, 19, 19), 1, 1, fill);
+                triangle(5, 5, 15.5f, 12, 5, 19);
                 canvas.drawPath(path, fill);
                 break;
             default:
