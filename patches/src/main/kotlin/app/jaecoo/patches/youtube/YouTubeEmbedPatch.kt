@@ -23,7 +23,8 @@ private const val ACCOUNT_PICK = "app.jaecoo.extension.youtube.AccountPickActivi
 /**
  * Adds YouTubeEmbedService so JaecooApp can show the signed-in home and subscriptions lists and play
  * a video inside a JLauncher card and panel, through SurfaceControlViewHost, and AccountPickActivity
- * for the card's "sign in". Contract: ../JaecooApp/docs/youtube-embed-contract.md.
+ * for the card's "sign in". Contract: ../JaecooApp/docs/youtube-embed-contract.md. Also appends our build number to
+ * versionName ([YOUTUBE_REVISION]) so jstore sees each new patched build as an update.
  */
 @Suppress("unused")
 val youTubeEmbedPlayerPatch = patch(
@@ -37,7 +38,12 @@ val youTubeEmbedPlayerPatch = patch(
 
     execute {
         document("AndroidManifest.xml").use { manifest ->
-            val application = manifest.documentElement.getElementsByTagName("application").item(0) as? Element
+            val root = manifest.documentElement
+            root.setAttribute(
+                "android:versionName",
+                youTubeVersionName(root.getAttribute("android:versionName"), YOUTUBE_REVISION),
+            )
+            val application = root.getElementsByTagName("application").item(0) as? Element
                 ?: throw PatchException("No <application> in the decoded manifest")
             application.appendChild(
                 manifest.createElement("service").apply {

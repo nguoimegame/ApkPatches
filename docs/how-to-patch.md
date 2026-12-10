@@ -58,7 +58,9 @@ Workflow `.github/workflows/auto-patch-youtube.yml` chạy mỗi ngày (`07:30` 
 1. `tools/upstream.py check --app youtube` đọc bản `morphe-youtube` mới nhất trên vanced.to (APK `arm64-v8a` đã được Morphe vá sẵn, gói `app.morphe.android.youtube`) và đối chiếu với các tag `youtube-*` trên GitHub Releases.
 2. Có bản mới (hoặc `force_rebuild`): build `.mpp`, tải APK kèm SHA-256, kiểm gói và `minSdkVersion` ≤ 30, vá `YouTube embed player` + `YouTube hdpi` (`--exclusive --force`) và ký bằng khóa Morphe của secret `WAZE_KEYSTORE_BASE64` (chứng chỉ `ad0c2d82…`).
 3. `tools/upstream.py verify-youtube` kiểm `YouTubeEmbedService`, `AccountPickActivity`, `DensityProvider` trong dex và manifest, cùng các lớp/hàm Morphe mà `MorpheStreams.java` gọi qua reflection (`CastStreams`, `CastStreamServer`, `Utils`). Bản YouTube mới đổi tên chúng thì workflow dừng và mở Issue thay vì đẩy bản hỏng ra xe.
-4. Đăng Pre-release `youtube-<version>`, upload R2, thay entry `morphe-youtube` trong `apps.json` (nhánh `beta`) và kích hoạt deploy JaecooServer.
+4. Đăng Pre-release `youtube-<version>-<sha8>-r<số bản vá>`, upload R2, thay entry `morphe-youtube` trong `apps.json` (nhánh `beta`) và kích hoạt deploy JaecooServer.
+
+**Số bản vá** (`patches/src/main/resources/app/jaecoo/patches/youtube/revision.txt`): bản vá `YouTube embed player` nối nó vào `versionName` (`21.35.448` → `21.35.448.2`), `apps.json` lấy `version` từ đó, nên jstore hiện bản mới thành bản cập nhật. Mỗi lần sửa extension hay bản vá YouTube thì tăng số này lên 1: tag và tên file đổi theo, nên lần chạy kế tiếp tự build lại cùng APK vanced.to mà không cần `force_rebuild` và không ghi đè file cũ trên R2. Thẻ vẫn gửi `clientVersion` ba phần (`ClientVersion.java`) lên InnerTube.
 
 Chữ ký khác bản của vanced.to: xe đang cài bản vanced.to phải gỡ YouTube trước khi cài bản này.
 

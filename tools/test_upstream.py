@@ -1308,13 +1308,15 @@ class YouTubeUpstreamTest(unittest.TestCase):
     }
 
     def test_check_meta_names_tag_and_output_from_version(self):
-        meta = upstream.youtube_check_meta(self.RESOLVED)
+        meta = upstream.youtube_check_meta(self.RESOLVED, revision=3)
         self.assertEqual(meta['app'], 'youtube')
         self.assertEqual(meta['package_name'], 'app.morphe.android.youtube')
         self.assertEqual(meta['version_name'], '21.35.448')
         # vanced.to republishes one YouTube version with newer Morphe patches: the APK digest tells them apart.
-        self.assertEqual(meta['release_tag'], 'youtube-21.35.448-abababab')
-        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-abababab-jaecoo-patched.apk')
+        # ...and the patch revision tells our own rebuilds of one upstream APK apart.
+        self.assertEqual(meta['revision'], 3)
+        self.assertEqual(meta['release_tag'], 'youtube-21.35.448-abababab-r3')
+        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-abababab-r3-jaecoo-patched.apk')
         self.assertEqual(meta['build_name'],
                          'vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.4.0.apk')
         self.assertEqual(meta['build_id'], 'abababababab')
@@ -1324,11 +1326,32 @@ class YouTubeUpstreamTest(unittest.TestCase):
         self.assertEqual(meta['apk_size_bytes'], 123456789)
 
     def test_check_meta_without_digest_uses_version_as_build_id(self):
-        meta = upstream.youtube_check_meta(dict(self.RESOLVED, sha256=''))
+        meta = upstream.youtube_check_meta(dict(self.RESOLVED, sha256=''), revision=1)
         self.assertEqual(meta['build_id'], '21.35.448')
         self.assertEqual(meta['sha256'], '')
-        self.assertEqual(meta['release_tag'], 'youtube-21.35.448')
-        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-jaecoo-patched.apk')
+        self.assertEqual(meta['release_tag'], 'youtube-21.35.448-r1')
+        self.assertEqual(meta['out_filename'], 'YouTube_21.35.448-r1-jaecoo-patched.apk')
+
+    def test_bundled_revision_is_positive_and_bad_files_fail(self):
+        self.assertGreater(upstream.youtube_revision(), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = os.path.join(tmp, 'revision.txt')
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('r2\n')
+            with self.assertRaises(ValueError):
+                upstream.youtube_revision(bad)
+
+    def test_raising_the_revision_rebuilds_a_published_upstream_apk(self):
+        from unittest import mock
+        import app_updates
+        rev = upstream.youtube_revision()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(app_updates, 'resolve_vanced', return_value=dict(self.RESOLVED)):
+            out = os.path.join(tmp, 'meta.json')
+            self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag',
+                                            f'youtube-21.35.448-abababab-r{rev - 1}', '--json-out', out]), 0)
+            with open(out, encoding='utf-8') as f:
+                self.assertTrue(json.load(f)['has_update'])
 
     def test_check_youtube_skips_a_published_tag(self):
         from unittest import mock
@@ -1336,7 +1359,8 @@ class YouTubeUpstreamTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(app_updates, 'resolve_vanced', return_value=dict(self.RESOLVED)) as rv:
             out = os.path.join(tmp, 'meta.json')
-            self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', 'youtube-21.35.448-abababab',
+            tag = f'youtube-21.35.448-abababab-r{upstream.youtube_revision()}'
+            self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', tag,
                                             '--json-out', out]), 0)
             with open(out, encoding='utf-8') as f:
                 self.assertFalse(json.load(f)['has_update'])

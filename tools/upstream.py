@@ -743,8 +743,26 @@ def verify_youtube_dex(apk_path):
     return problems
 
 
-def youtube_check_meta(resolved):
-    """`check` metadata for the vanced.to YouTube Morphe build `app_updates.resolve_vanced` returned."""
+YOUTUBE_REVISION_FILE = os.path.join(HERE, '..', 'patches', 'src', 'main', 'resources', 'app', 'jaecoo', 'patches',
+                                     'youtube', 'revision.txt')
+
+
+def youtube_revision(path=YOUTUBE_REVISION_FILE):
+    """Our build number on top of the vanced.to version (the patch appends it to versionName)."""
+    with open(path, encoding='utf-8') as f:
+        text = f.read().strip()
+    if not text.isdigit() or int(text) <= 0:
+        raise ValueError(f'{path} must hold a positive number, got {text!r}')
+    return int(text)
+
+
+def youtube_check_meta(resolved, revision=None):
+    """`check` metadata for the vanced.to YouTube Morphe build `app_updates.resolve_vanced` returned.
+
+    The tag and file carry the patch revision too: raising it rebuilds the same upstream APK under a new name (no
+    force_rebuild, no R2 object overwritten under a cached URL).
+    """
+    rev = youtube_revision() if revision is None else int(revision)
     version = str(resolved['version']).strip()
     sha = str(resolved.get('sha256') or '').strip().lower()
     slug = _sanitize_slug(version)
@@ -764,8 +782,9 @@ def youtube_check_meta(resolved):
         'fallback_url': '',
         'sha256': sha,
         'apk_size_bytes': int(resolved.get('sizeBytes') or 0),
-        'release_tag': f'youtube-{build}',
-        'out_filename': f"YouTube_{safe_version}{'-' + sha[:8] if sha else ''}-jaecoo-patched.apk",
+        'revision': rev,
+        'release_tag': f'youtube-{build}-r{rev}',
+        'out_filename': f"YouTube_{safe_version}{'-' + sha[:8] if sha else ''}-r{rev}-jaecoo-patched.apk",
         'source': str(resolved.get('source') or ''),
     }
 

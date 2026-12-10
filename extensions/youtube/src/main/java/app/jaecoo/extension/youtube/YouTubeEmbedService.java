@@ -19,6 +19,7 @@ import android.view.SurfaceControlViewHost;
 import android.view.TextureView;
 import app.jaecoo.youtube.IYouTubeEmbed;
 import app.jaecoo.youtube.IYouTubeEmbedCallback;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
 
@@ -234,6 +235,7 @@ public final class YouTubeEmbedService extends Service {
             playback.pause();
         }
         if (card != null) {
+            card.setQueue(playback.hasPrevious(), playback.hasNext());
             if (route.cardShowsList()) {
                 card.showList();
             } else {
@@ -248,8 +250,18 @@ public final class YouTubeEmbedService extends Service {
     private CardUi.Actions cardActions() {
         return new CardUi.Actions() {
             @Override
-            public void onPlay(String videoId) {
-                playback.play(videoId);
+            public void onPlay(List<String> ids, int index) {
+                playback.play(ids, index);
+            }
+
+            @Override
+            public void onPrevious() {
+                playback.previous();
+            }
+
+            @Override
+            public void onNext() {
+                playback.next();
             }
 
             @Override
@@ -416,12 +428,12 @@ public final class YouTubeEmbedService extends Service {
         return ctx.createConfigurationContext(config);
     }
 
+    /** YouTube's own version for InnerTube, without the build number our patch appends (21.35.448.2). */
     private String versionName() {
         try {
-            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return v == null ? "21.35.448" : v;
+            return ClientVersion.of(getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
         } catch (Throwable t) {
-            return "21.35.448";
+            return ClientVersion.FALLBACK;
         }
     }
 
