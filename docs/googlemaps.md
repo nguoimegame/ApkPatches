@@ -54,6 +54,8 @@ xác thực SHA-256 của `morphe-desktop-2.3.0-all.jar` và `patches-1.5.0.mpp`
 `GMAPS_KEYSTORE_BASE64`, kiểm tĩnh qua `tools/upstream.py verify-gmaps`, phát hành Pre-release trên GitHub,
 upload lên Cloudflare R2 và cập nhật `google-maps` trong `JaecooServer/server/src/data/apps.json` (nhánh `beta`).
 
+Tên file trên R2 có số lần chạy (`-r<run>`) để không ghi đè file mà `apps.json` của `main` hoặc `beta` đang ghim sha256.
+
 Ra APK cùng chữ ký và cùng tên gói với bản trên kho, cài đè được. Lớp `GoogleMapsApplication` không có
 `onCreate` riêng (lớp cha bị làm rối), nên bản vá chèn vào cuối constructor của nó.
 
