@@ -150,6 +150,8 @@ def check_cli_log(log):
     problems = []
     for line in log.splitlines():
         stripped = line.strip()
+        if 'Skipping disabled:' in stripped:
+            continue                                    # off by default or by --disable: intended
         if 'Skipping' in stripped:
             problems.append('skipped: ' + stripped)
         elif re.search(r'\b(SEVERE|ERROR)\b|failed:', stripped):
@@ -211,9 +213,11 @@ def _java():
     return shutil.which('java') or sys.exit('java not found (set JAVA_HOME)')
 
 
-def _run(cmd, what):
+def _run(cmd, what, env=None):
+    """Run a tool and return its output; env is added to this process's environment."""
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding='utf-8', errors='replace')
+                            encoding='utf-8', errors='replace',
+                            env={**os.environ, **env} if env else None)
     if result.returncode != 0:
         sys.stdout.write(result.stdout[-4000:])
         sys.exit('%s failed (exit %d)' % (what, result.returncode))

@@ -13,7 +13,7 @@ Extract `classes*.dex` from the old and new APK/base-APK into two temporary fold
 | :--- | :--- |
 | **Waze** | `python -I -X utf8 tools/dex.py meth "CommonUtils;->isAutomotiveOS" classes*.dex` and confirm `WazeMobileApplication.onCreate` still exists. |
 | **VIETMAP LIVE** | `python -I -X utf8 tools/dex.py meth "MainActivity;->onMethodCall" classes*.dex` and search strings (`updateSpeedLimit`, `updateUpcommingAlerts`, `updateManeuver`) to confirm Flutter channel names did not change. |
-| **Google Maps** | Confirm `GoogleMapsApplication` still exists and check whether it gained an `onCreate` or still requires `atConstructorEnd = true`. **Stop and inform the user** if the community GmsCore bundle (`D:/Jaecoo/patches-1.2.0.mpp`) does not support the new Maps version—do not silently drop microG compatibility. |
+| **Google Maps** | Confirm `GoogleMapsApplication` still exists and check whether it gained an `onCreate` or still requires `atConstructorEnd = true`. **Stop and inform the user** if the community GmsCore bundle (`D:/Jaecoo/patches-1.5.0.mpp`) does not support the new Maps version—do not silently drop microG compatibility. |
 | **ChatGPT** | `python -I -X utf8 tools/dex.py call "Landroid/os/Vibrator;->" classes*.dex` — check if any new `Vibrator` method is called that is missing from `WRAPPED` in `SafeVibratorCalls.kt` and `SafeVibrator.java`. Also check `minSdkVersion` via `aapt2 dump badging`. |
 
 ## 2. Check Resource IDs (Waze & Google Maps)

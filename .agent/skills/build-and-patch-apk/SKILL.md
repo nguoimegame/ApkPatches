@@ -35,7 +35,7 @@ Never change a keystore or alias for an app already installed on cars—doing so
 | App | Package | Keystore | Alias / Notes | Bundle mode |
 | :--- | :--- | :--- | :--- | :--- |
 | **Waze (WazeMod 5.24.5.0)** | `com.waze` | `D:/Jaecoo/morphe-data/morphe.keystore` | BKS default (`Morphe` / `Morphe`), SHA-256 `ad0c2d82…1ecc` | Single APK via Morphe CLI |
-| **Google Maps (26.38.01.980791571)** | `com.google.android.apps.maps` → `app.morphe.android.apps.maps` | `D:/Jaecoo/gmaps-morphe.keystore` | BKS default (`Morphe` / `Morphe`), SHA-256 `69c93cdd…ccb28`; **must run together with** `D:/Jaecoo/patches-1.2.0.mpp` | Single APK via Morphe CLI |
+| **Google Maps (26.38.01.980791571)** | `com.google.android.apps.maps` → `app.morphe.android.apps.maps` | `D:/Jaecoo/gmaps-morphe.keystore` | BKS default (`Morphe` / `Morphe`), SHA-256 `69c93cdd…ccb28`; **must run together with** `D:/Jaecoo/patches-1.5.0.mpp` | Single APK via Morphe CLI |
 | **VIETMAP LIVE (3.4.4)** | `vn.vietmap.live` | `D:/Jaecoo/vietmap-patch/vietmap-patch.jks` | Alias `vietmap-patch`, SHA-256 `7a11cf3d…4375` | Single APK via CLI (or XAPK splits via `patch_bundle.py`) |
 | **ChatGPT (1.2026.307)** | `com.openai.chatgpt` | `D:/Jaecoo/chatgpt_work/ks.jks` | PKCS12, alias `chatgpt`, SHA-256 `ad891c27…fe20` | **XAPK keeping splits** via `tools/patch_bundle.py` |
 
@@ -54,7 +54,8 @@ java -jar D:/Jaecoo/tools/morphe-desktop/morphe-desktop-2.3.0-all.jar patch \
 Patch the original APKPure `com.google.android.apps.maps` APK; pass both `.mpp` files:
 ```bash
 java -jar D:/Jaecoo/tools/morphe-desktop/morphe-desktop-2.3.0-all.jar patch \
-  --patches=D:/Jaecoo/patches-1.2.0.mpp \
+  --patches=D:/Jaecoo/patches-1.5.0.mpp \
+  --disable="Navigation speech and TTS startup" \
   --patches=patches/build/libs/patches-1.0.0.mpp \
   --keystore=D:/Jaecoo/gmaps-morphe.keystore \
   --out=D:/Jaecoo/apkpatches-out/maps.apk \

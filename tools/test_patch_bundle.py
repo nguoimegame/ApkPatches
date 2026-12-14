@@ -140,5 +140,12 @@ class BuildToolsAndSignatures(unittest.TestCase):
             pb.cert_matches(digest, '')
 
 
+class DisabledPatchLogTest(unittest.TestCase):
+    def test_disabled_patches_are_fine_but_incompatible_ones_are_not(self):
+        log = 'INFO: Applying 1 patches\nINFO: Skipping disabled: A (default)\nINFO: Applied: B\n'
+        self.assertEqual(pb.check_cli_log(log), [])
+        self.assertEqual(len(pb.check_cli_log(log + 'INFO: Skipping "C": incompatible with 1.0\n')), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
