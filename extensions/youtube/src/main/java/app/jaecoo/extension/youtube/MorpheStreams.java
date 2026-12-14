@@ -2,9 +2,11 @@ package app.jaecoo.extension.youtube;
 
 import android.content.Context;
 import android.util.Log;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,8 +32,12 @@ final class MorpheStreams {
 
     /** The video has no playable H.264/AAC streams (restricted, removed, live...). */
     static final class Unavailable extends Exception {
-        Unavailable(String message, Throwable cause) {
+        /** A {@link PlaybackFailure} code. */
+        final int detail;
+
+        Unavailable(String message, int detail, Throwable cause) {
             super(message, cause);
+            this.detail = detail;
         }
     }
 
@@ -83,19 +89,21 @@ final class MorpheStreams {
         try {
             streams = fetch.invoke(null, videoId);
         } catch (InvocationTargetException e) {
-            throw new Unavailable("fetch failed", e.getCause());
+            Throwable cause = e.getCause();
+            String why = cause == null ? null : cause.getMessage();
+            throw new Unavailable("fetch failed", PlaybackFailure.ofFetch(why, dnsWorks()), cause);
         } catch (ReflectiveOperationException e) {
             throw new UnsupportedBuild(e);
         }
         if (streams == null) {
-            throw new Unavailable("no streams", null);
+            throw new Unavailable("no streams", PlaybackFailure.FETCH_OTHER, null);
         }
 
         try {
             Object video = pickVideo(streamsCls, streamCls, streams);
             Object audio = method(streamsCls, "progressiveAudio").invoke(streams);
             if (video == null || audio == null) {
-                throw new Unavailable("no H.264/AAC mp4 streams", null);
+                throw new Unavailable("no H.264/AAC mp4 streams", PlaybackFailure.FETCH_NO_CODEC, null);
             }
             String userAgent = (String) field(streamsCls, "userAgent").get(streams);
             String title = (String) field(streamsCls, "title").get(streams);
@@ -107,6 +115,16 @@ final class MorpheStreams {
             throw e;
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new UnsupportedBuild(e);
+        }
+    }
+
+    /** If the host the app asks for streams resolves now. */
+    private static boolean dnsWorks() {
+        try {
+            InetAddress.getByName("youtubei.googleapis.com");
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
         }
     }
 
