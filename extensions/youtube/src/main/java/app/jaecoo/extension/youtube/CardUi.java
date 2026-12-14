@@ -56,6 +56,8 @@ final class CardUi {
     private static final String[] TABS = {Feed.HOME, Feed.SUBSCRIPTIONS};
     private static final int LOAD_MORE_BEFORE_END = 3;
     private static final long MESSAGE_MS = 3000;
+    /** A message with a failure code stays long enough to write the code down. */
+    private static final long DETAIL_MESSAGE_MS = 10_000;
 
     private final Context context;
     private final Feed feed;
@@ -270,8 +272,11 @@ final class CardUi {
             text = theme.t("Đăng nhập YouTube", "Sign in to YouTube");
         } else {
             text = theme.t("Video này không phát được", "This video can't be played");
+            if (PlaybackFailure.isDetail(code)) {
+                text += " (" + code + ")";
+            }
         }
-        flash(text);
+        flash(text, PlaybackFailure.isDetail(code) ? DETAIL_MESSAGE_MS : MESSAGE_MS);
     }
 
     void release() {
@@ -384,13 +389,13 @@ final class CardUi {
         message.setVisibility(View.VISIBLE);
     }
 
-    private void flash(String text) {
+    private void flash(String text, long ms) {
         showMessage(text, null);
         main.postDelayed(() -> {
             if (text.contentEquals(message.getText())) {
                 message.setVisibility(View.GONE);
             }
-        }, MESSAGE_MS);
+        }, ms);
     }
 
     private void applyTheme() {

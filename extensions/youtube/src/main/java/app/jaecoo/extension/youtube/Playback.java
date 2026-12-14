@@ -11,6 +11,7 @@ import app.jaecoo.media3.common.MediaItem;
 import app.jaecoo.media3.common.PlaybackException;
 import app.jaecoo.media3.common.Player;
 import app.jaecoo.media3.common.VideoSize;
+import app.jaecoo.media3.datasource.HttpDataSource;
 import app.jaecoo.media3.exoplayer.ExoPlayer;
 import app.jaecoo.media3.exoplayer.source.MergingMediaSource;
 import app.jaecoo.media3.exoplayer.source.ProgressiveMediaSource;
@@ -30,6 +31,7 @@ final class Playback {
     interface Listener {
         void onState(int state, String videoId, String title);
 
+        /** @param code a contract code (1 to 4) or a {@link PlaybackFailure} code */
         void onError(int code);
 
         void onVideoSize(int width, int height);
@@ -148,11 +150,11 @@ final class Playback {
                 Log.w(Embed.TAG, "unsupported YouTube build", e);
                 main.post(() -> failed(gen, EmbedContract.ERROR_UNSUPPORTED_BUILD));
             } catch (MorpheStreams.Unavailable e) {
-                Log.w(Embed.TAG, "video unavailable: " + e.getMessage());
-                main.post(() -> failed(gen, EmbedContract.ERROR_VIDEO_UNAVAILABLE));
+                Log.w(Embed.TAG, "video unavailable: " + e.getMessage() + " (" + e.detail + ")");
+                main.post(() -> failed(gen, e.detail));
             } catch (Throwable t) {
                 Log.w(Embed.TAG, "stream fetch failed", t);
-                main.post(() -> failed(gen, EmbedContract.ERROR_VIDEO_UNAVAILABLE));
+                main.post(() -> failed(gen, PlaybackFailure.FETCH_OTHER));
             }
         });
     }
@@ -308,13 +310,24 @@ final class Playback {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                Log.w(Embed.TAG, "player error " + error.getErrorCodeName());
+                int detail = PlaybackFailure.ofPlayer(error.errorCode, httpStatus(error));
+                Log.w(Embed.TAG, "player error " + error.getErrorCodeName() + " (" + detail + ")");
                 stop();
-                listener.onError(EmbedContract.ERROR_VIDEO_UNAVAILABLE);
+                listener.onError(detail);
             }
         });
         player = p;
         return p;
+    }
+
+    /** The HTTP status a stream request was refused with; 0 when that is not why the player failed. */
+    private static int httpStatus(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) t).responseCode;
+            }
+        }
+        return 0;
     }
 
     private void setState(int newState) {

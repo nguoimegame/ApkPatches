@@ -62,6 +62,8 @@ Workflow `.github/workflows/auto-patch-youtube.yml` chạy mỗi ngày (`07:30` 
 
 **Số bản vá** (`patches/src/main/resources/app/jaecoo/patches/youtube/revision.txt`): bản vá `YouTube embed player` nối nó vào `versionName` (`21.35.448` → `21.35.448.2`), `apps.json` lấy `version` từ đó, nên jstore hiện bản mới thành bản cập nhật. Mỗi lần sửa extension hay bản vá YouTube thì tăng số này lên 1: tag và tên file đổi theo, nên lần chạy kế tiếp tự build lại cùng APK vanced.to mà không cần `force_rebuild` và không ghi đè file cũ trên R2. Thẻ vẫn gửi `clientVersion` ba phần (`ClientVersion.java`) lên InnerTube.
 
+**Mã lỗi phát video trên thẻ** (`PlaybackFailure.java`; thẻ hiện mã, JaecooApp ghi `YouTube error <mã>` lên logserver): `30001` không phân giải được tên miền YouTube, `30002` có mạng nhưng không client nào trả luồng, `30003` livestream, `30004` không có H.264/AAC, `30009` lỗi lấy luồng khác, `31xxx` YouTube từ chối luồng với HTTP `xxx` (vd. `31403`), `32000 + mã ExoPlayer` là lỗi player khác (vd. `36001` = 4001, không mở được decoder).
+
 Chữ ký khác bản của vanced.to: xe đang cài bản vanced.to phải gỡ YouTube trước khi cài bản này.
 
 ### App dựng sẵn (không vá)
