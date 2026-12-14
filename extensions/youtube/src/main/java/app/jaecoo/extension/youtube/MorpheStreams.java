@@ -2,21 +2,19 @@ package app.jaecoo.extension.youtube;
 
 import android.content.Context;
 import android.util.Log;
-import java.io.Closeable;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The video's H.264 and AAC streams, through the cast code already in the app
- * ({@code app.morphe.extension.youtube.cast}): {@code CastStreams.fetch} reads them, and its
- * {@code CastStreamServer} proxies them on 127.0.0.1 so a player can open plain http URLs. Those
- * classes are package-private and may change with a new build, so everything here is reflection;
- * any mismatch is {@link UnsupportedBuild}, never a crash.
+ * ({@code app.morphe.extension.youtube.cast.CastStreams}). Only its stream list is used: the player
+ * reads the urls itself ({@link StreamDataSource}), because the app's cast server refuses to serve
+ * this device since Morphe 2.6.0. The class is package-private and may change with a new build, so
+ * everything here is reflection; any mismatch is {@link UnsupportedBuild}, never a crash. Every
+ * member looked up here must be in YOUTUBE_REQUIRED_* of tools/upstream.py.
  */
 final class MorpheStreams {
 
@@ -37,26 +35,37 @@ final class MorpheStreams {
         }
     }
 
+    /** One stream: its url and its size in bytes. */
+    static final class Source {
+        final String url;
+        final long contentLength;
+
+        Source(String url, long contentLength) {
+            this.url = url;
+            this.contentLength = contentLength;
+        }
+    }
+
     static final class Streams {
-        final String videoUrl;
-        final String audioUrl;
+        final Source video;
+        final Source audio;
+        final String userAgent;
         final String title;
 
-        Streams(String videoUrl, String audioUrl, String title) {
-            this.videoUrl = videoUrl;
-            this.audioUrl = audioUrl;
+        Streams(Source video, Source audio, String userAgent, String title) {
+            this.video = video;
+            this.audio = audio;
+            this.userAgent = userAgent;
             this.title = title;
         }
     }
 
-    private Object server;
+    private MorpheStreams() {}
 
-    /** Blocking (network): call off the main thread. Only one video is served at a time. */
-    synchronized Streams fetch(Context context, String videoId) throws UnsupportedBuild, Unavailable {
+    /** Blocking (network): call off the main thread. */
+    static Streams fetch(Context context, String videoId) throws UnsupportedBuild, Unavailable {
         Class<?> streamsCls;
         Class<?> streamCls;
-        Class<?> serverCls;
-        Class<?> sourceCls;
         Method fetch;
         try {
             Class<?> utils = Class.forName("app.morphe.extension.shared.Utils");
@@ -65,8 +74,6 @@ final class MorpheStreams {
             }
             streamsCls = Class.forName(CAST + "CastStreams");
             streamCls = Class.forName(CAST + "CastStreams$Stream");
-            serverCls = Class.forName(CAST + "CastStreamServer");
-            sourceCls = Class.forName(CAST + "CastStreamServer$Source");
             fetch = method(streamsCls, "fetch", String.class);
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new UnsupportedBuild(e);
@@ -92,52 +99,20 @@ final class MorpheStreams {
             }
             String userAgent = (String) field(streamsCls, "userAgent").get(streams);
             String title = (String) field(streamsCls, "title").get(streams);
-            if (server == null) {
-                InetAddress loopback = InetAddress.getByName("127.0.0.1");
-                Constructor<?> ctor = serverCls.getDeclaredConstructor(InetAddress.class, InetAddress.class);
-                ctor.setAccessible(true);
-                server = ctor.newInstance(loopback, loopback);
-            }
-            Method source = method(serverCls, "stream", streamCls, String.class);
-            Method put = method(serverCls, "put", String.class, sourceCls);
-            Method url = method(serverCls, "getUrl", String.class);
-            method(serverCls, "clear").invoke(server);
-            put.invoke(server, "video.mp4", source.invoke(null, video, userAgent));
-            put.invoke(server, "audio.mp4", source.invoke(null, audio, userAgent));
             Log.i(Embed.TAG, "streams video=" + field(streamCls, "height").getInt(video) + "p"
                 + field(streamCls, "fps").getInt(video));
-            return new Streams((String) url.invoke(server, "video.mp4"), (String) url.invoke(server, "audio.mp4"),
+            return new Streams(source(streamCls, video), source(streamCls, audio), userAgent,
                 title == null ? "" : title);
         } catch (Unavailable e) {
             throw e;
-        } catch (java.io.IOException e) {
-            throw new Unavailable("proxy failed", e);
         } catch (ReflectiveOperationException | RuntimeException e) {
             throw new UnsupportedBuild(e);
         }
     }
 
-    /** Stops serving the current video. */
-    synchronized void clear() {
-        if (server == null) {
-            return;
-        }
-        try {
-            method(server.getClass(), "clear").invoke(server);
-        } catch (Throwable ignored) {
-            // Nothing is served after close() anyway.
-        }
-    }
-
-    synchronized void close() {
-        if (server instanceof Closeable) {
-            try {
-                ((Closeable) server).close();
-            } catch (Throwable ignored) {
-                // closing anyway
-            }
-        }
-        server = null;
+    private static Source source(Class<?> streamCls, Object stream) throws ReflectiveOperationException {
+        return new Source((String) field(streamCls, "url").get(stream),
+            field(streamCls, "contentLength").getLong(stream));
     }
 
     /** The H.264 mp4 video stream {@link StreamChoice} picks; the app's own pick when the list cannot be read. */

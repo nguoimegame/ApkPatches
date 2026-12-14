@@ -87,6 +87,46 @@ def _vanced_page(base, primary_links, ld_url=None):
             f'data-dl=microg data-dl-ver=0.3.13>MicroG</a></body></html>')
 
 
+class StableYouTubeTest(unittest.TestCase):
+    BASE = 'https://github.com/vancedto/vanced.to/releases/download/'
+
+    def _asset(self, name, created, tag='2026-50'):
+        return {'name': name, 'created_at': created, 'size': 100, 'digest': 'sha256:' + 'ab' * 32,
+                'browser_download_url': f'{self.BASE}{tag}/{name}'}
+
+    @staticmethod
+    def _name(patches, arch='arm64v8a', cli='2.6.3', app='youtube'):
+        return f'vanced.to_morphe_com.google.android.{app}_{arch}_v21.35.448_cli{cli}_p{patches}_c26846266c.apk'
+
+    def _pick(self, *assets):
+        return app_updates.pick_stable_youtube([{'tag_name': '2026-50', 'assets': list(assets)}])
+
+    def test_skips_newer_dev_builds(self):
+        stable = self._asset(self._name('2.5.0'), '2026-12-05T01:18:21Z')
+        picked = self._pick(self._asset(self._name('2.6.0.13'), '2026-12-14T01:19:17Z'), stable,
+                            self._asset(self._name('2.4.0'), '2026-11-27T01:16:50Z'))
+        self.assertEqual(picked, ('21.35.448', stable))
+
+    def test_orders_patch_versions_as_numbers_then_by_date(self):
+        old = self._asset(self._name('2.10.0', cli='2.6.2'), '2026-12-05T00:00:00Z')
+        new = self._asset(self._name('2.10.0'), '2026-12-06T00:00:00Z')
+        self.assertEqual(self._pick(old, new, self._asset(self._name('2.9.0'), '2026-12-07T00:00:00Z'))[1], new)
+
+    def test_ignores_other_apps_and_architectures(self):
+        with self.assertRaises(app_updates.SourceError):
+            self._pick(self._asset(self._name('2.5.0', arch='armeabiv7a'), '2026-12-05T00:00:00Z'),
+                       self._asset(self._name('2.5.0', app='apps.youtube.music'), '2026-12-05T00:00:00Z'),
+                       self._asset(self._name('2.6.0.13'), '2026-12-05T00:00:00Z'))
+
+    def test_resolve_returns_the_stable_asset(self):
+        from unittest import mock
+        stable = self._asset(self._name('2.5.0'), '2026-12-05T01:18:21Z')
+        with mock.patch.object(app_updates, 'fetch_json', return_value=[{'tag_name': '2026-50', 'assets': [stable]}]):
+            got = app_updates.resolve_vanced_stable_youtube()
+        self.assertEqual(got, {'version': '21.35.448', 'downloadUrl': stable['browser_download_url'], 'sizeBytes': 100,
+                               'sha256': 'ab' * 32, 'source': 'https://github.com/vancedto/vanced.to/releases/tag/2026-50'})
+
+
 class ParseTest(unittest.TestCase):
     def test_morphe_youtube_is_left_to_the_auto_patch_youtube_workflow(self):
         # The store ships our patched YouTube Morphe; syncing would overwrite it with vanced.to's build.

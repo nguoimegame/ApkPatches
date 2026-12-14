@@ -1,6 +1,6 @@
 name: Auto Patch YouTube
 
-# Hằng ngày xem vanced.to có bản YouTube Morphe (`morphe-youtube`) mới không; có thì vá thêm
+# Hằng ngày xem vanced.to có bản YouTube Morphe stable (bỏ qua bản dev) mới không; có thì vá thêm
 # "YouTube embed player" + "YouTube hdpi" (thẻ và panel YouTube của JLauncher), ký bằng khóa Morphe
 # (giống WazeMod/ChatGPT), đăng Pre-release, đẩy lên R2 và thay entry `morphe-youtube` trong apps.json
 # của JaecooServer (nhánh beta). Sync Store Apps không còn đồng bộ entry này.
@@ -97,7 +97,7 @@ jobs:
           RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
         run: |
           {
-            echo "### Kiểm tra phiên bản YouTube Morphe (\`vanced.to/morphe-youtube\`)"
+            echo "### Kiểm tra phiên bản YouTube Morphe (stable, \`vancedto/vanced.to\`)"
             echo "- **Bản mới nhất:** \`$VERSION_NAME\` (\`$BUILD_NAME\`)"
             echo "- **Release tag đích:** \`$RELEASE_TAG\`"
             if [ "$HAS_UPDATE" = "true" ]; then
@@ -272,7 +272,7 @@ jobs:
             echo "### Kiểm tra tĩnh tự động"
             echo "- \`YouTube embed player\`: có \`YouTubeEmbedService\` và \`AccountPickActivity\` trong dex và manifest"
             echo "- \`YouTube hdpi\`: có \`DensityProvider\` trong dex và manifest"
-            echo "- Các lớp Morphe mà thẻ gọi qua reflection (\`CastStreams\`, \`CastStreamServer\`, \`Utils\`) còn đủ hàm và trường"
+            echo "- Các lớp Morphe mà thẻ gọi qua reflection (\`CastStreams\`, \`Utils\`) còn đủ hàm và trường"
             echo ""
             echo "> **Lưu ý:** Đây là bản build tự động (**Pre-release**), **chưa thử thực tế trên xe**."
           } > "$NOTES"
@@ -403,7 +403,7 @@ jobs:
           set -euo pipefail
           ISSUE_TITLE="[Auto-Patch] YouTube Morphe ${VERSION_NAME} vá tự động thất bại"
           EXISTING=$(gh issue list --state open --search "\"[Auto-Patch] YouTube Morphe ${VERSION_NAME}\" in:title" --json number --jq '.[0].number // empty' || true)
-          BODY="Workflow tự động nhận **YouTube Morphe ${VERSION_NAME}** từ vanced.to nhưng bước build, vá hoặc kiểm tra APK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`; nếu \`verify-youtube\` báo thiếu lớp/hàm Morphe thì bản mới đã đổi \`CastStreams\`/\`CastStreamServer\`, sửa \`MorpheStreams.java\` và \`YOUTUBE_REQUIRED_*\` trong \`tools/upstream.py\`."
+          BODY="Workflow tự động nhận **YouTube Morphe ${VERSION_NAME}** từ vanced.to nhưng bước build, vá hoặc kiểm tra APK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`; nếu \`verify-youtube\` báo thiếu lớp/hàm Morphe thì bản mới đã đổi \`CastStreams\`, sửa \`MorpheStreams.java\` và \`YOUTUBE_REQUIRED_*\` trong \`tools/upstream.py\`."
           if [ -z "$EXISTING" ]; then
             gh issue create --title "$ISSUE_TITLE" --body "$(printf '%b' "$BODY")" || true
           fi

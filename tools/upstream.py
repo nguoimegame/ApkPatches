@@ -69,13 +69,11 @@ VIETMAP_TAP_CALL = 'Lcom/example/jaecooapp/vietmaptap/VietmapTap;->onCall(Landro
 VIETMAP_CAR_APP_BINDER_PREFIX = 'Landroidx/car/app/CarAppBinder;->'
 VIETMAP_PROJECTION_GATE_CALL = 'Lapp/jaecoo/extension/cluster/ProjectionGate;->allowedHost(Ljava/lang/Object;)Z'
 VIETMAP_QUERIES_PACKAGE = 'com.example.jaecooapp'
-YOUTUBE_VANCED_SLUG = 'morphe-youtube'
 YOUTUBE_PACKAGE = 'app.morphe.android.youtube'
 YOUTUBE_EXPECTED_MIN_SDK = 30
 _YT_EXT = 'Lapp/jaecoo/extension/youtube/'
 _YT_CAST = 'Lapp/morphe/extension/youtube/cast/'
 _YT_STREAM = _YT_CAST + 'CastStreams$Stream;'
-_YT_SOURCE = _YT_CAST + 'CastStreamServer$Source;'
 # Our extension classes (the "YouTube embed player" and "YouTube hdpi" patches) and the Morphe
 # classes that MorpheStreams.java reaches by reflection; a new YouTube Morphe build that renames
 # any of these would leave the JLauncher card unable to play.
@@ -86,8 +84,6 @@ YOUTUBE_REQUIRED_CLASSES = (
     'Lapp/morphe/extension/shared/Utils;',
     _YT_CAST + 'CastStreams;',
     _YT_STREAM,
-    _YT_CAST + 'CastStreamServer;',
-    _YT_SOURCE,
 )
 # 'Lclass;->name(params)' (any return type)
 YOUTUBE_REQUIRED_METHODS = (
@@ -99,16 +95,14 @@ YOUTUBE_REQUIRED_METHODS = (
     _YT_STREAM + '->isVideo()',
     _YT_STREAM + '->isMp4()',
     _YT_STREAM + '->isH264()',
-    _YT_CAST + 'CastStreamServer;->stream(' + _YT_STREAM + 'Ljava/lang/String;)',
-    _YT_CAST + 'CastStreamServer;->put(Ljava/lang/String;' + _YT_SOURCE + ')',
-    _YT_CAST + 'CastStreamServer;->getUrl(Ljava/lang/String;)',
-    _YT_CAST + 'CastStreamServer;->clear()',
 )
 # 'Lclass;->name:' (any type)
 YOUTUBE_REQUIRED_FIELDS = (
     _YT_CAST + 'CastStreams;->userAgent:',
     _YT_CAST + 'CastStreams;->title:',
     _YT_CAST + 'CastStreams;->streams:',
+    _YT_STREAM + '->url:',
+    _YT_STREAM + '->contentLength:',
     _YT_STREAM + '->height:',
     _YT_STREAM + '->fps:',
 )
@@ -757,7 +751,7 @@ def youtube_revision(path=YOUTUBE_REVISION_FILE):
 
 
 def youtube_check_meta(resolved, revision=None):
-    """`check` metadata for the vanced.to YouTube Morphe build `app_updates.resolve_vanced` returned.
+    """`check` metadata for the vanced.to YouTube Morphe build `app_updates.resolve_vanced_stable_youtube` returned.
 
     The tag and file carry the patch revision too: raising it rebuilds the same upstream APK under a new name (no
     force_rebuild, no R2 object overwritten under a cached URL).
@@ -832,9 +826,9 @@ def _cmd_check(args):
     elif args.app == 'youtube':
         import app_updates  # imports this module, so only on demand
         if args.page_url:
-            resolved = app_updates.resolve_vanced(YOUTUBE_VANCED_SLUG, vanced_base=args.page_url)
+            resolved = app_updates.resolve_vanced_stable_youtube(github_api=args.page_url)
         else:
-            resolved = app_updates.resolve_vanced(YOUTUBE_VANCED_SLUG)
+            resolved = app_updates.resolve_vanced_stable_youtube()
         meta = youtube_check_meta(resolved)
     else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)

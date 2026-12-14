@@ -4,6 +4,7 @@ import http.server
 import io
 import json
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -1304,7 +1305,7 @@ class YouTubeUpstreamTest(unittest.TestCase):
                        'vanced.to_morphe_com.google.android.youtube_arm64v8a_v21.35.448_cli2.4.0.apk',
         'sizeBytes': 123456789,
         'sha256': 'ab' * 32,
-        'source': 'https://vanced.to/morphe-youtube',
+        'source': 'https://github.com/vancedto/vanced.to/releases/tag/2026-49',
     }
 
     def test_check_meta_names_tag_and_output_from_version(self):
@@ -1346,7 +1347,7 @@ class YouTubeUpstreamTest(unittest.TestCase):
         import app_updates
         rev = upstream.youtube_revision()
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(app_updates, 'resolve_vanced', return_value=dict(self.RESOLVED)):
+                mock.patch.object(app_updates, 'resolve_vanced_stable_youtube', return_value=dict(self.RESOLVED)):
             out = os.path.join(tmp, 'meta.json')
             self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag',
                                             f'youtube-21.35.448-abababab-r{rev - 1}', '--json-out', out]), 0)
@@ -1357,14 +1358,13 @@ class YouTubeUpstreamTest(unittest.TestCase):
         from unittest import mock
         import app_updates
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(app_updates, 'resolve_vanced', return_value=dict(self.RESOLVED)) as rv:
+                mock.patch.object(app_updates, 'resolve_vanced_stable_youtube', return_value=dict(self.RESOLVED)):
             out = os.path.join(tmp, 'meta.json')
             tag = f'youtube-21.35.448-abababab-r{upstream.youtube_revision()}'
             self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', tag,
                                             '--json-out', out]), 0)
             with open(out, encoding='utf-8') as f:
                 self.assertFalse(json.load(f)['has_update'])
-            self.assertEqual(rv.call_args.args[0], 'morphe-youtube')
 
             self.assertEqual(upstream.main(['check', '--app', 'youtube', '--known-tag', 'youtube-21.35.448-cdcdcdcd',
                                             '--json-out', out]), 0)
@@ -1398,6 +1398,22 @@ class YouTubeUpstreamTest(unittest.TestCase):
             problems = upstream.verify_youtube_dex(apk)
             self.assertTrue(any('->fetch(' in p for p in problems), problems)
             self.assertTrue(any('->title:' in p for p in problems), problems)
+
+    def test_every_reflected_morphe_member_is_verified(self):
+        # A member MorpheStreams.java looks up but verify-youtube does not check ships an APK that lists videos and
+        # plays none (CastStreamServer's constructor, Morphe 2.6.0).
+        src = os.path.join(HERE, '..', 'extensions', 'youtube', 'src', 'main', 'java', 'app', 'jaecoo', 'extension',
+                           'youtube', 'MorpheStreams.java')
+        with open(src, encoding='utf-8') as f:
+            code = f.read()
+        owners = {'streamsCls': 'CastStreams;', 'streamCls': 'CastStreams$Stream;'}
+        looked_up = re.findall(r'\b(method|field)\((\w+), "(\w+)"', code)
+        self.assertTrue(looked_up)
+        for kind, owner, name in looked_up:
+            prefix = f'Lapp/morphe/extension/youtube/cast/{owners[owner]}->{name}' + ('(' if kind == 'method' else ':')
+            required = upstream.YOUTUBE_REQUIRED_METHODS if kind == 'method' else upstream.YOUTUBE_REQUIRED_FIELDS
+            self.assertTrue(any(r.startswith(prefix) for r in required), prefix)
+        self.assertNotIn('getDeclaredConstructor', code)
 
 
 if __name__ == '__main__':

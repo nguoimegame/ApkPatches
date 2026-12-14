@@ -240,6 +240,39 @@ def resolve_vanced(slug, vanced_base=VANCED_BASE, github_web=GITHUB_WEB, github_
             'source': page_url}
 
 
+# The Morphe patches version ends the name: `_p2.6.0` is a stable release, `_p2.6.0.13` is v2.6.0-dev.13.
+_STABLE_YOUTUBE_RE = re.compile(r'vanced\.to_morphe_com\.google\.android\.youtube_arm64v8a_v(\d+(?:\.\d+)+)'
+                                r'_cli[\d.]+_p(\d+)\.(\d+)\.(\d+)(?:_[0-9a-f]+)?\.apk')
+
+
+def pick_stable_youtube(releases):
+    """(version, asset) of the YouTube build with the newest stable Morphe patches; the latest upload on a tie."""
+    best = None
+    for release in releases:
+        for asset in release.get('assets', []):
+            m = _STABLE_YOUTUBE_RE.fullmatch(str(asset.get('name') or ''))
+            if not m:
+                continue
+            key = (tuple(int(x) for x in m.groups()[1:]), str(asset.get('created_at') or ''))
+            if best is None or key > best[0]:
+                best = (key, m.group(1), asset)
+    if best is None:
+        raise SourceError(f'no YouTube build with stable Morphe patches in {VANCED_REPO} releases')
+    return best[1], best[2]
+
+
+def resolve_vanced_stable_youtube(github_web=GITHUB_WEB, github_api=GITHUB_API):
+    """The vanced.to page offers whatever was built last, nearly always a dev build, so this reads the releases
+    (one a week) instead."""
+    releases = fetch_json(f'{github_api.rstrip("/")}/repos/{VANCED_REPO}/releases?per_page=30')
+    version, asset = pick_stable_youtube(releases)
+    size, sha = _asset_info(asset)
+    url = str(asset.get('browser_download_url') or '')
+    tag, _ = split_release_url(url, github_web)
+    return {'version': version, 'downloadUrl': url, 'sizeBytes': size, 'sha256': sha,
+            'source': f'{github_web.rstrip("/")}/{VANCED_REPO}/releases/tag/{tag}'}
+
+
 def _version_from_name(name):
     m = re.search(r'_v(\d+(?:\.\d+)+)', name)
     return m.group(1) if m else ''

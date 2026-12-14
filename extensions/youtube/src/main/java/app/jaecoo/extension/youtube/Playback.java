@@ -11,7 +11,6 @@ import app.jaecoo.media3.common.MediaItem;
 import app.jaecoo.media3.common.PlaybackException;
 import app.jaecoo.media3.common.Player;
 import app.jaecoo.media3.common.VideoSize;
-import app.jaecoo.media3.datasource.DefaultHttpDataSource;
 import app.jaecoo.media3.exoplayer.ExoPlayer;
 import app.jaecoo.media3.exoplayer.source.MergingMediaSource;
 import app.jaecoo.media3.exoplayer.source.ProgressiveMediaSource;
@@ -40,7 +39,6 @@ final class Playback {
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService fetcher = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-fetch"));
-    private final MorpheStreams streams = new MorpheStreams();
     private final PlayQueue queue = new PlayQueue();
 
     private ExoPlayer player;
@@ -132,7 +130,6 @@ final class Playback {
             player.stop();
             player.clearMediaItems();
         }
-        fetcher.execute(streams::clear);
         videoId = id;
         title = "";
         final int gen = generation;
@@ -140,7 +137,7 @@ final class Playback {
         fetcher.execute(() -> {
             long t0 = System.currentTimeMillis();
             try {
-                MorpheStreams.Streams s = streams.fetch(context, id);
+                MorpheStreams.Streams s = MorpheStreams.fetch(context, id);
                 Log.i(Embed.TAG, "streams ready in " + (System.currentTimeMillis() - t0) + " ms");
                 main.post(() -> {
                     if (gen == generation) {
@@ -201,7 +198,6 @@ final class Playback {
             player.stop();
             player.clearMediaItems();
         }
-        fetcher.execute(streams::clear);
         boolean had = videoId != null;
         videoId = null;
         title = "";
@@ -232,20 +228,21 @@ final class Playback {
             player.release();
             player = null;
         }
-        fetcher.execute(streams::close);
         fetcher.shutdown();
     }
 
     private void start(MorpheStreams.Streams s) {
         title = s.title;
         ExoPlayer p = ensurePlayer();
-        ProgressiveMediaSource.Factory factory = new ProgressiveMediaSource.Factory(new DefaultHttpDataSource.Factory());
-        p.setMediaSource(new MergingMediaSource(
-            factory.createMediaSource(MediaItem.fromUri(s.videoUrl)),
-            factory.createMediaSource(MediaItem.fromUri(s.audioUrl))));
+        p.setMediaSource(new MergingMediaSource(mediaSource(s.video, s.userAgent), mediaSource(s.audio, s.userAgent)));
         p.prepare();
         p.setPlayWhenReady(true);
         setState(EmbedContract.STATE_LOADING);
+    }
+
+    private static ProgressiveMediaSource mediaSource(MorpheStreams.Source source, String userAgent) {
+        return new ProgressiveMediaSource.Factory(StreamDataSource.factory(source, userAgent))
+            .createMediaSource(MediaItem.fromUri(source.url));
     }
 
     private void failed(int gen, int code) {
