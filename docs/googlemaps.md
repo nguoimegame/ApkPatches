@@ -1,24 +1,35 @@
-# Google Maps (26.38.01 / 26.47.01, `app.morphe.android.apps.maps`)
+# Google Maps (26.38.01 / 26.47.01 / 26.49.00, `app.morphe.android.apps.maps`)
 
 Bản trên kho japp.cloud được vá từ APK gốc APKPure (`com.google.android.apps.maps`, ví dụ
 `Google+Maps_26.47.01.1022347503_APKPure.apk`) bằng gói cộng đồng
-[`fangkampanat/gmaps-patches` v1.2.0](https://github.com/fangkampanat/gmaps-patches/releases/tag/v1.2.0)
-(`patches-1.2.0.mpp`, SHA-256 `587c7efe…bcaa73`, bản vá "Google Maps for MicroG-RE-BYD": nối Maps với
-microG-RE-BYD, đổi tên gói thành `app.morphe.android.apps.maps`) và khóa `D:/Jaecoo/gmaps-morphe.keystore`
+[`fangkampanat/gmaps-patches` v1.5.0](https://github.com/fangkampanat/gmaps-patches/releases/tag/v1.5.0)
+(`patches-1.5.0.mpp`, SHA-256 `2547c658…e97d0f`, bản vá "Google Maps for MicroG-RE": nối Maps với
+MicroG RE, đổi tên gói thành `app.morphe.android.apps.maps`) và khóa `D:/Jaecoo/gmaps-morphe.keystore`
 (BKS, `CN=Morphe`, SHA-256 `69c93cdd…ccb28`). Repo này thêm bản vá **Google Maps cluster chrome** chạy cùng
 bản vá đó.
+
+Vì sao không dùng v1.2.0 nữa: bản đó không gửi tên gói và chứng chỉ gốc của Maps tới máy chủ Google, nên khi MicroG
+**chưa đăng nhập** thì tìm kiếm quay mãi / báo "Kiểm tra kết nối Internet" (có từ v1.4.1 trở đi mới sửa). Không dùng
+MicroG 7.5.0: bản đó xin token sai tên app, trang địa điểm không tải (MicroG-RE sửa ở 7.6.0).
+
+- **APK gốc phải còn chữ ký Google** khi đưa vào Morphe CLI (v1.4.1+ đọc chứng chỉ từ đó, mất chữ ký thì báo
+  `Maps signature spoof: no input certificate`). Vì vậy `patch_apk.py` lược mật độ (`--target-densities`) **sau** khi vá
+  rồi ký lại bằng cùng khóa.
+- `Navigation speech and TTS startup` của v1.5.0 chưa nhận ra mã của Maps 26.49.00 (`Unrecognized navigation TTS layout`)
+  nên phải `--disable`. v1.2.0 cũng không có bản vá này. Định tuyến âm thanh BYD nay tắt mặc định (Jaecoo không cần).
 
 ## Vá thủ công (local)
 
 ```powershell
-python -I -X utf8 tools/patch_apk.py "D:/Jaecoo/apkpatches-work/gmaps-26.47/Google+Maps_26.47.01.1022347503_APKPure.apk" `
-  --patches "D:/Jaecoo/patches-1.2.0.mpp" `
+python -I -X utf8 tools/patch_apk.py "D:/Jaecoo/apkpatches-work/gmaps-26.49/Google+Maps_26.49.00.1032234246_APKPure.apk" `
+  --patches "D:/Jaecoo/patches-1.5.0.mpp" `
   --patches "patches/build/libs/patches-1.0.0.mpp" `
+  --disable "Navigation speech and TTS startup" `
   --target-densities hdpi `
   --striplibs arm64-v8a `
   --keystore "D:/Jaecoo/gmaps-morphe.keystore" `
   --expect-cert 69c93cdd `
-  --out "D:/Jaecoo/apkpatches-out/GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk"
+  --out "D:/Jaecoo/apkpatches-out/GoogleMaps_26.49.00.1032234246-jaecoo-patched.apk"
 ```
 
 (Bỏ `--striplibs arm64-v8a` nếu cần cài test trên emulator `x86_64` như `otoAutomative`; bản trên xe chỉ cần `arm64-v8a` + `hdpi`, giảm dung lượng từ ~285 MB xuống ~153 MB.)
@@ -26,7 +37,7 @@ python -I -X utf8 tools/patch_apk.py "D:/Jaecoo/apkpatches-work/gmaps-26.47/Goog
 Kiểm tra tĩnh sau khi vá:
 
 ```powershell
-python -I -X utf8 tools/upstream.py verify-gmaps "D:/Jaecoo/apkpatches-out/GoogleMaps_26.47.01.1022347503-jaecoo-patched.apk" --expect-cert 69c93cdd
+python -I -X utf8 tools/upstream.py verify-gmaps "D:/Jaecoo/apkpatches-out/GoogleMaps_26.49.00.1032234246-jaecoo-patched.apk" --expect-cert 69c93cdd
 ```
 
 Kiểm tra phiên bản mới nhất trên APKPure:
@@ -39,9 +50,11 @@ python -I -X utf8 tools/upstream.py check --app gmaps
 
 Workflow `Auto Patch Google Maps` chạy trên `ubuntu-latest` theo cơ chế `workflow_dispatch` (nhận tag staging
 release `upstream-gmaps-*` chứa APK gốc tải từ APKPure để tránh Cloudflare chặn IP GitHub Actions), tự tải &
-xác thực SHA-256 của `morphe-desktop-2.3.0-all.jar` và `patches-1.2.0.mpp`, vá bằng secret
+xác thực SHA-256 của `morphe-desktop-2.3.0-all.jar` và `patches-1.5.0.mpp`, vá bằng secret
 `GMAPS_KEYSTORE_BASE64`, kiểm tĩnh qua `tools/upstream.py verify-gmaps`, phát hành Pre-release trên GitHub,
 upload lên Cloudflare R2 và cập nhật `google-maps` trong `JaecooServer/server/src/data/apps.json` (nhánh `beta`).
+
+Tên file trên R2 có số lần chạy (`-r<run>`) để không ghi đè file mà `apps.json` của `main` hoặc `beta` đang ghim sha256.
 
 Ra APK cùng chữ ký và cùng tên gói với bản trên kho, cài đè được. Lớp `GoogleMapsApplication` không có
 `onCreate` riêng (lớp cha bị làm rối), nên bản vá chèn vào cuối constructor của nó.
@@ -56,7 +69,17 @@ Maps không bị làm rối). Id không có ở 26.38.01 thì extension bỏ qua
 có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiautomator dump --display <id>` hoặc
 `adb logcat -s ApkPatches` (dòng `dump`), rồi thêm id (đồng hồ tốc độ, nút báo cáo, nút micro, nút kết thúc…).
 
-## Trạng thái (2026-11-30)
+## Trạng thái (2026-12-14)
+
+- **26.49.00.1032234246** + `gmaps-patches` v1.5.0 + **MicroG RE 7.6.1**:
+  - **Kiểm tĩnh:** 7 bản vá áp được (`Navigation speech and TTS startup` tắt), `verify-gmaps` đạt, chữ ký `69c93cdd…ccb28`.
+  - **Emulator `otoAutomative` (API 30):** bản đồ và tìm kiếm tải được cả khi đã đăng nhập lẫn chưa đăng nhập; dẫn đường có
+    tuyến và hướng rẽ; card JLauncher hiện bản đồ; display phụ ẩn thanh tìm kiếm và thanh tab (riêng phép thử này chạy với MicroG 7.4.0). Maps không crash.
+  - **Lỗi của MicroG cần để ý:** MicroG có lúc crash `StackOverflowError` (`LocationManager.updateGpsLocation` ↔
+    `updateLocationRequests`) khi mở/đóng card: 4/7 lần với GPS gốc của emulator, vốn báo `elapsedRealtime` ở tương lai
+    (~20.801 ngày). Với GPS giả có mốc thời gian đúng: 0/20 lần. Maps vá bằng v1.2.0: 0/8 lần với GPS gốc của emulator.
+    Kiểm trên xe bằng `adb shell dumpsys location` (`et=` phải xấp xỉ thời gian từ lúc khởi động) và `adb logcat -b crash`.
+  - **Chưa thử trên xe, chưa phát hành.**
 
 - **26.47.01.1022347503** (`versionCode=1068892692`, APKPure):
   - **Kiểm tĩnh:** cả 5 bản vá (`Google Maps for MicroG-RE-BYD`, `Google Maps cluster chrome`, `Google Maps head unit manifest`, `Google Maps provider installer fix`, `Google Maps hdpi density`) đều `Applied` không cần `--force`; gói `app.morphe.android.apps.maps`, `minSdkVersion=29`, không còn `sharedUserId`, `gwpAsanMode=0 (never)`, chữ ký khớp `69c93cdd…ccb28`, `GoogleMapsApplication.<init>` gọi `ClusterChrome.install` & `setIds`, `attachBaseContext` gọi `DensityOverride.wrap` (ép 240 dpi), 3/3 resource ID còn nguyên.

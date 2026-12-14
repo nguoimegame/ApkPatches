@@ -52,9 +52,9 @@ concurrency:
 env:
   MORPHE_CLI_VERSION: '2.3.0'
   MORPHE_CLI_SHA256: 'e0e49525e1fbe1108d6cfd7398d39e0cd489c58a753e63653c1e8f11a0099757'
-  GMAPS_MICROG_PATCHES_VERSION: '1.2.0'
-  GMAPS_MICROG_PATCHES_URL: 'https://github.com/fangkampanat/gmaps-patches/releases/download/v1.2.0/patches-1.2.0.mpp'
-  GMAPS_MICROG_PATCHES_SHA256: '587c7efef607d6c82c154d050b9410ae38bb9e58fda4c069820197ea50bcaa73'
+  GMAPS_MICROG_PATCHES_VERSION: '1.5.0'
+  GMAPS_MICROG_PATCHES_URL: 'https://github.com/fangkampanat/gmaps-patches/releases/download/v1.5.0/patches-1.5.0.mpp'
+  GMAPS_MICROG_PATCHES_SHA256: '2547c65893132563bbf8f3cf49a1e80ff769091b5d347af4f57052aa6be97d0f'
   DEFAULT_GMAPS_EXPECT_CERT: '69c93cdd'
   R2_BUCKET: 'jaecoo-app'
   R2_PUBLIC_BASE_URL: 'https://file.japp.cloud'
@@ -77,6 +77,7 @@ jobs:
           VERSION_CODE: ${{ inputs.version_code }}
           BUILD_ID: ${{ inputs.build_id }}
           BUILD_NAME: ${{ inputs.build_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           python3 -I -c "
@@ -88,7 +89,8 @@ jobs:
           slug = re.sub(r'[^a-z0-9._-]+', '-', ver.lower()).strip('-') or 'latest'
           safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver)
           tag = f'gmaps-{slug}-{code}' if code else f'gmaps-{slug}'
-          out_name = f'GoogleMaps_{safe_ver}-jaecoo-patched.apk'
+          run = os.environ['RUN_NUMBER']
+          out_name = f'GoogleMaps_{safe_ver}-r{run}-jaecoo-patched.apk'
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
               for k, v in [('version_slug', slug), ('release_tag', tag), ('out_filename', out_name), ('build_id', bid), ('build_name', bname)]:
                   f.write(f'{k}={v}\n')
@@ -155,7 +157,7 @@ jobs:
           path: ~/.cache/morphe-cli
           key: morphe-desktop-${{ env.MORPHE_CLI_VERSION }}-gmaps-${{ env.GMAPS_MICROG_PATCHES_VERSION }}-${{ env.GMAPS_MICROG_PATCHES_SHA256 }}
 
-      - name: Download & verify Morphe CLI and patches-1.2.0.mpp
+      - name: Download & verify Morphe CLI and GmsCore Maps bundle
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.cache/morphe-cli"
@@ -177,7 +179,7 @@ jobs:
           fi
           echo "${GMAPS_MICROG_PATCHES_SHA256}  ${GMAPS_MPP}" | sha256sum -c -
 
-      - name: Patch Google Maps APK (MicroG-RE-BYD + cluster chrome)
+      - name: Patch Google Maps APK (MicroG-RE + cluster chrome)
         env:
           APKPATCHES_KS_PASS: ${{ secrets.GMAPS_KEYSTORE_PASS }}
           KEYSTORE_ALIAS: ${{ vars.GMAPS_KEYSTORE_ALIAS }}
@@ -204,6 +206,7 @@ jobs:
             --cli "$CLI_JAR" \
             --patches "$GMAPS_MPP" \
             --patches "$MPP_FILE" \
+            --disable "Navigation speech and TTS startup" \
             --target-densities hdpi \
             --striplibs arm64-v8a \
             --keystore "$RUNNER_TEMP/gmaps-morphe.keystore" \
@@ -257,7 +260,7 @@ jobs:
             echo "- **SHA-256 chứng chỉ ký:** \`$CERT_SHA256\` (cài đè trực tiếp không mất dữ liệu)"
             echo ""
             echo "### Kiểm tra tĩnh tự động"
-            echo "- \`Google Maps for MicroG-RE-BYD\`: đã đổi gói sang \`$APK_PACKAGE\`"
+            echo "- \`Google Maps for MicroG-RE\`: đã đổi gói sang \`$APK_PACKAGE\`, gửi đúng gói và chứng chỉ gốc của Maps (thử với MicroG RE 7.6.1)"
             echo "- \`Google Maps head unit manifest\`: đã gỡ \`sharedUserId\` và đặt \`gwpAsanMode=never\` cho Android 11"
             echo "- \`Google Maps provider installer fix\`: cho phép \`ProviderInstaller\` nạp \`GmsCore_OpenSSL\` từ MicroG để tải map tiles"
             echo "- \`Google Maps hdpi density\`: ép mật độ \`240 dpi\` (\`hdpi\`) trong \`attachBaseContext\` để icon và thanh tìm kiếm hiển thị to rõ trên màn hình 160 dpi"

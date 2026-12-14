@@ -10,8 +10,9 @@ Examples:
   python -I tools/patch_apk.py Waze_Mod.apk --patches patches/build/libs/patches-1.0.0.mpp \
       --keystore D:/Jaecoo/morphe-data/morphe.keystore --expect-cert ad0c2d82 --out waze.apk
 
-  python -I tools/patch_apk.py GoogleMaps.apk --patches D:/Jaecoo/patches-1.2.0.mpp \
-      --patches patches/build/libs/patches-1.0.0.mpp \
+  python -I tools/patch_apk.py GoogleMaps.apk --patches D:/Jaecoo/patches-1.5.0.mpp \
+      --patches patches/build/libs/patches-1.0.0.mpp --target-densities hdpi \
+      --disable "Navigation speech and TTS startup" \
       --keystore D:/Jaecoo/gmaps-morphe.keystore --expect-cert 69c93cdd --out maps.apk
 """
 import argparse
@@ -26,15 +27,20 @@ if HERE not in sys.path:
 
 import patch_bundle as pb  # noqa: E402
 
+DEFAULT_ENTRY = 'Morphe'  # the Morphe CLI's public default entry alias and entry password
+
 
 def build_cli_command(java, cli, patches, keystore, out_apk, input_path, temp_dir,
                       alias=None, password=None, enable=(), exclusive=False, force=False,
-                      striplibs=None):
+                      striplibs=None, disable=()):
     """Assemble the Morphe CLI invocation without exposing secrets outside argv."""
     cmd = [java, '-jar', cli, 'patch']
     if force:
         cmd.append('--force')
-    cmd += ['--patches=' + p for p in patches]
+    for p in patches:
+        # The CLI applies --disable only to the --patches right before it.
+        cmd.append('--patches=' + p)
+        cmd += ['--disable=' + name for name in disable]
     cmd += ['--enable=' + name for name in enable]
     if exclusive:
         cmd.append('--exclusive')
@@ -49,11 +55,30 @@ def build_cli_command(java, cli, patches, keystore, out_apk, input_path, temp_di
     return cmd
 
 
+def build_sign_command(java, signer_jar, cli, keystore, in_apk, out_apk, alias=None, password=None):
+    """(argv, extra environment) to sign with the key the Morphe CLI signs with.
+
+    Without an alias the keystore is the CLI's default: BKS, no store password, entry `Morphe` with
+    its built-in password. Java has no BKS support, so BouncyCastle comes from the CLI jar.
+    """
+    cmd = [java, '-cp', os.pathsep.join([signer_jar, cli]), 'com.android.apksigner.ApkSignerTool',
+           'sign', '--ks', keystore]
+    if not alias:
+        cmd += ['--ks-type', 'BKS',
+                '--ks-provider-class', 'org.bouncycastle.jce.provider.BouncyCastleProvider']
+    cmd += ['--ks-key-alias', alias or DEFAULT_ENTRY,
+            '--ks-pass', 'env:PATCH_APK_STORE_PASS', '--key-pass', 'env:PATCH_APK_ENTRY_PASS',
+            '--v4-signing-enabled', 'false', '--out', out_apk, in_apk]
+    return cmd, {'PATCH_APK_STORE_PASS': password or '',
+                 'PATCH_APK_ENTRY_PASS': password or DEFAULT_ENTRY}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('input', help='input .apk (or .xapk when merging into one APK)')
     ap.add_argument('--patches', action='append', required=True, help='.mpp file (repeatable)')
     ap.add_argument('--enable', action='append', default=[], help='patch name to enable explicitly (repeatable)')
+    ap.add_argument('--disable', action='append', default=[], help='patch name to leave out (repeatable)')
     ap.add_argument('--exclusive', action='store_true', help='disable patches not named via --enable')
     ap.add_argument('-f', '--force', action='store_true',
                     help='bypass target version string check while still requiring every patch to apply')
@@ -94,27 +119,21 @@ def main(argv=None):
         os.makedirs(out_dir, exist_ok=True)
     out_tmp = args.out + '.tmp'
     try:
-        cli_input = args.input
-        if args.target_densities:
-            aapt2 = pb._exe(tools, 'aapt2')
-            opt_in = os.path.join(work, 'optimized-in.apk')
-            pb._run(
-                [aapt2, 'optimize', '--target-densities', args.target_densities, '-o', opt_in, args.input],
-                'aapt2 optimize',
-            )
-            cli_input = opt_in
-
+        # The CLI gets the untouched input: patches may read its certificate (gmaps-patches 1.4.1+
+        # does), and `aapt2 optimize` drops the signature. So densities are stripped afterwards.
+        cli_out = os.path.join(work, 'patched.apk') if args.target_densities else out_tmp
         cmd = build_cli_command(
             java=java,
             cli=args.cli,
             patches=args.patches,
             keystore=args.keystore,
-            out_apk=out_tmp,
-            input_path=cli_input,
+            out_apk=cli_out,
+            input_path=args.input,
             temp_dir=os.path.join(work, 'cli-tmp'),
             alias=args.alias,
             password=password,
             enable=args.enable,
+            disable=args.disable,
             exclusive=args.exclusive,
             force=args.force,
             striplibs=args.striplibs,
@@ -129,6 +148,15 @@ def main(argv=None):
                 os.remove(out_tmp)
             print('The Morphe CLI did not apply every patch: %s' % problems, file=sys.stderr)
             return 5
+
+        if args.target_densities:
+            stripped = os.path.join(work, 'stripped.apk')
+            pb._run([pb._exe(tools, 'aapt2'), 'optimize', '--target-densities', args.target_densities,
+                     '-o', stripped, cli_out], 'aapt2 optimize')
+            sign_cmd, sign_env = build_sign_command(
+                java, os.path.join(tools, 'lib', 'apksigner.jar'), args.cli, args.keystore,
+                stripped, out_tmp, alias=args.alias, password=password)
+            pb._run(sign_cmd, 'apksigner sign', env=sign_env)
 
         digest, pkg_info = pb._cert_and_badging(out_tmp, tools, java)
         if not digest or not pkg_info:
