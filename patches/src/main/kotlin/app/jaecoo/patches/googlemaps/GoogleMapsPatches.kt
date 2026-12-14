@@ -69,7 +69,7 @@ internal fun patchGoogleMapsManifest(manifest: Document) {
 @Suppress("unused")
 val googleMapsHeadUnitManifestPatch = patch(
     name = "Google Maps head unit manifest",
-    description = "Remove sharedUserId and disable GWP-ASan for Android 11 head units.",
+    description = "Remove sharedUserId, disable GWP-ASan and add our build number to versionName.",
     default = true,
 ) {
     compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
@@ -77,6 +77,7 @@ val googleMapsHeadUnitManifestPatch = patch(
     execute {
         document("AndroidManifest.xml").use { manifest ->
             patchGoogleMapsManifest(manifest)
+            appendGoogleMapsRevision(manifest, GOOGLE_MAPS_REVISION)
         }
     }
 }

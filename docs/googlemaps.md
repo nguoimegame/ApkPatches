@@ -56,6 +56,8 @@ upload lên Cloudflare R2 và cập nhật `google-maps` trong `JaecooServer/ser
 
 Tên file trên R2 có số lần chạy (`-r<run>`) để không ghi đè file mà `apps.json` của `main` hoặc `beta` đang ghim sha256.
 
+**Số bản vá** (`patches/src/main/resources/app/jaecoo/patches/googlemaps/revision.txt`): bản vá `Google Maps head unit manifest` nối nó vào `versionName` (`26.49.00.1032234246` → `26.49.00.1032234246.1`), `apps.json` lấy `version` từ đó nên jstore hiện bản mới thành bản cập nhật. Khi build lại cùng một phiên bản Maps mà cần tới được máy đã cài (đổi gói vá hoặc bản vá) thì tăng số này lên 1 rồi chạy lại workflow (workflow không tự build lại khi chỉ đổi số).
+
 Ra APK cùng chữ ký và cùng tên gói với bản trên kho, cài đè được. Lớp `GoogleMapsApplication` không có
 `onCreate` riêng (lớp cha bị làm rối), nên bản vá chèn vào cuối constructor của nó.
 
@@ -70,6 +72,8 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
 `adb logcat -s ApkPatches` (dòng `dump`), rồi thêm id (đồng hồ tốc độ, nút báo cáo, nút micro, nút kết thúc…).
 
 ## Trạng thái (2026-12-14)
+
+- 2026-12-14, emulator `otoAutomative` + MicroG RE 7.6.1, bản `26.49.00.1032234246.1`: mở map, tìm kiếm và dẫn đường được, không crash. Chưa thử lại card JLauncher và chưa thử trên xe với bản `.1`.
 
 - **26.49.00.1032234246** + `gmaps-patches` v1.5.0 + **MicroG RE 7.6.1**:
   - **Kiểm tĩnh:** 7 bản vá áp được (`Navigation speech and TTS startup` tắt), `verify-gmaps` đạt, chữ ký `69c93cdd…ccb28`.
