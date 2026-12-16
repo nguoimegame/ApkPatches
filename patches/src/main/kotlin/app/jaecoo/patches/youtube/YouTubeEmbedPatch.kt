@@ -34,6 +34,8 @@ val youTubeEmbedPlayerPatch = patch(
 ) {
     compatibleWith(COMPATIBILITY_YOUTUBE_PREBUILT)
 
+    dependsOn(youTubeNoticePatch)
+
     extendWith("extensions/youtube.mpe")
 
     execute {
