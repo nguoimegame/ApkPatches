@@ -43,6 +43,9 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
    - **Vá `hdpi` cho head unit (160 dpi):** `aapt2 optimize --target-densities hdpi` **chỉ giảm dung lượng** (lược ảnh mật độ khác), **không** làm to icon/UI lúc chạy. Để app thực sự hiển thị chuẩn `hdpi` (240 dpi, to gấp 1.5×) trên head unit 160 dpi, bắt buộc phải gắn thêm hook runtime `app.jaecoo.extension.cluster.DensityOverride.wrap(Context)` (trong `extensions/cluster.mpe`) vào `attachBaseContext(Context)` trước `super.attachBaseContext(...)` của Activity chính.
 5. **Tương thích Android API 26 cho patch:**
    - Module `patches` chạy `checkAndroidApi` (AnimalSniffer + D8 desugar ở API 26). Không dùng API JDK không có trên Android 8+.
+6. **YouTube Embed (`MorpheStreams` / `StreamDataSource`) — tránh lỗi `31403` (HTTP 403):**
+   - Không bao giờ chỉ probe `bytes=0-0`/`0-1023` trên mỗi luồng video: `VISIONOS_1_03`/`1_02` vẫn trả `206` cho probe nhỏ nhưng trả `HTTP 403` khi `StreamDataSource` đọc chunk `4 MB` đầu tiên của luồng **audio**, làm widget đen ~1 giây rồi tắt (`31403`).
+   - Phải giữ probe đúng `StreamDataSource.CHUNK_BYTES` (`4 MB`) cho **cả video lẫn audio** và giữ fallback runtime trong `Playback.onPlayerError`; sửa `extensions/youtube` xong phải kiểm chứng phát video thật trên emulator.
 
 ## Kiểm tra bắt buộc trước khi báo xong
 
