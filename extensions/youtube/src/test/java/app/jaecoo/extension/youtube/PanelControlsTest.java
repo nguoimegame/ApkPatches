@@ -1,5 +1,6 @@
 package app.jaecoo.extension.youtube;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -22,5 +23,12 @@ public class PanelControlsTest {
     @Test
     public void draggingTheSeekBarKeepsThem() {
         assertTrue(PanelControls.visible(true, true, true, 100_000, 0));
+    }
+
+    @Test
+    public void theGridHasAtLeastTwoColumns() {
+        assertEquals(2, PanelControls.gridColumns(400, 240));
+        assertEquals(4, PanelControls.gridColumns(1000, 240));
+        assertEquals(2, PanelControls.gridColumns(0, 0));
     }
 }

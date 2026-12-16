@@ -106,4 +106,39 @@ public class VideoRouteTest {
         assertEquals(SURFACE_PANEL, route.target());
         assertFalse(route.shouldPause());
     }
+
+    @Test
+    public void browsingOnTheCardShowsTheListAndKeepsTheSound() {
+        VideoRoute route = playingInCard();
+        route.browse(true);
+        assertEquals(-1, route.target());
+        assertTrue(route.cardShowsList());
+        assertTrue(route.cardNowPlaying());
+        assertFalse(route.shouldPause());
+        route.browse(false);
+        assertEquals(SURFACE_CARD, route.target());
+        assertFalse(route.cardNowPlaying());
+    }
+
+    @Test
+    public void browsingCardLeavingTheScreenPauses() {
+        VideoRoute route = playingInCard();
+        route.browse(true);
+        route.detached(SURFACE_CARD);
+        assertTrue(route.shouldPause());
+    }
+
+    @Test
+    public void browsingEndsWithTheVideoOrThePanel() {
+        VideoRoute route = playingInCard();
+        route.browse(true);
+        route.playing(false);
+        route.playing(true);
+        assertFalse(route.cardShowsList());
+        route.browse(true);
+        route.panelOpen(true);
+        assertFalse(route.cardNowPlaying());
+        route.panelOpen(false);
+        assertFalse(route.cardShowsList());
+    }
 }

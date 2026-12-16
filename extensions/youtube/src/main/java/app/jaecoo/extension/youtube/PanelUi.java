@@ -17,17 +17,25 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 
 /**
  * The panel's content: the video over the whole panel, and over it a title bar (title, collapse,
- * close) and controls (seek bar, time, previous and next video, back and forward 10 s, play/pause)
- * that hide after a few seconds while the video plays; a tap on the video shows or hides them. The whole panel is ours
+ * close) and controls (seek bar, time, previous and next video, back and forward 10 s, play/pause, list)
+ * that hide after a few seconds while the video plays; a tap on the video shows or hides them. With no video, or from
+ * the list button while one plays, a grid of videos ({@link BrowsePane}) covers the panel. The whole panel is ours
  * (contract v2): JaecooApp draws no buttons. Main thread only.
  */
 final class PanelUi {
 
     interface Actions {
+        /** A video of the grid was tapped: [ids] is the whole list, [index] the tapped one. */
+        void onPlay(List<String> ids, int index);
+
+        void onSignIn();
+
         void onCollapse();
 
         void onClose();
@@ -43,7 +51,8 @@ final class PanelUi {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FrameLayout root;
     private final TextureView video;
-    private final TextView empty;
+    private final BrowsePane browse;
+    private final ImageView backToVideo;
     private final LinearLayout topBar;
     private final LinearLayout controls;
     private final TextView title;
@@ -52,6 +61,7 @@ final class PanelUi {
     private final Glyph playPauseGlyph;
     private final ImageView previous;
     private final ImageView next;
+    private boolean browsing;
     private boolean dragging;
     private boolean ticking;
     private long lastTouch;
@@ -69,7 +79,8 @@ final class PanelUi {
         }
     };
 
-    PanelUi(Context context, UiTheme theme, Playback playback, Actions actions) {
+    PanelUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, Playback playback,
+            Actions actions) {
         this.playback = playback;
         root = new FrameLayout(context);
         root.setBackgroundColor(Color.BLACK);
@@ -79,12 +90,6 @@ final class PanelUi {
         root.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         View touch = new View(context);
         root.addView(touch, new FrameLayout.LayoutParams(-1, -1));
-        empty = new TextView(context);
-        empty.setText(theme.t("Chọn một video trong thẻ YouTube", "Pick a video in the YouTube card"));
-        empty.setTextColor(0xB0FFFFFF);
-        empty.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(16));
-        empty.setGravity(Gravity.CENTER);
-        root.addView(empty, new FrameLayout.LayoutParams(-1, -1));
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 main.post(() -> UiTheme.fit(video, videoW, videoH));
@@ -158,10 +163,51 @@ final class PanelUi {
         next = control(context, theme, Glyph.Kind.NEXT, 44, theme.t("Video tiếp theo", "Next video"),
             v -> playback.next());
         buttons.addView(next);
-        View right = new View(context);
-        buttons.addView(right, new LinearLayout.LayoutParams(0, 1, 1f));
+        LinearLayout right = new LinearLayout(context);
+        right.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        right.addView(control(context, theme, Glyph.Kind.LIST, 44, theme.t("Danh sách", "List"),
+            v -> browsing = true));
+        buttons.addView(right, new LinearLayout.LayoutParams(0, -2, 1f));
         controls.addView(buttons);
         root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        UiTheme dark = theme.onBlack();
+        browse = new BrowsePane(context, dark, feed, thumbs, loader, true, new BrowsePane.Listener() {
+            @Override
+            public void onPlay(List<String> ids, int index) {
+                browsing = false;
+                touched();
+                actions.onPlay(ids, index);
+                update();
+            }
+
+            @Override
+            public void onSignIn() {
+                actions.onSignIn();
+            }
+
+            @Override
+            public void onLongPress() {
+                // Card edit mode is the card's; the panel has nothing to edit.
+            }
+        });
+        browse.view().setBackgroundColor(dark.background);
+        browse.view().setPadding(theme.dp(16), theme.dp(10), theme.dp(16), 0);
+        // Touches between the cells must not reach the video behind the grid.
+        browse.view().setClickable(true);
+        backToVideo = roundButton(context, theme, Glyph.Kind.BACK, theme.t("Về video", "Back to video"),
+            v -> {
+                browsing = false;
+                update();
+            });
+        browse.header().addView(backToVideo);
+        browse.header().addView(roundButton(context, theme, Glyph.Kind.SPLIT,
+            theme.t("Chia đôi màn hình", "Split screen"), v -> actions.onSplit()));
+        browse.header().addView(roundButton(context, theme, Glyph.Kind.COLLAPSE, theme.t("Thu nhỏ", "Collapse"),
+            v -> actions.onCollapse()));
+        browse.header().addView(roundButton(context, theme, Glyph.Kind.CLOSE, theme.t("Đóng", "Close"),
+            v -> actions.onClose()));
+        root.addView(browse.view(), new FrameLayout.LayoutParams(-1, -1));
 
         // A tap on the video shows the bars, or hides them when they show.
         touch.setOnClickListener(v -> {
@@ -178,6 +224,7 @@ final class PanelUi {
     /** The host's look changed: only the corners follow it (the player stays black and white). */
     void setTheme(UiTheme theme) {
         theme.round(root);
+        browse.setTheme(theme.onBlack());
     }
 
     TextureView videoView() {
@@ -200,14 +247,32 @@ final class PanelUi {
         }
     }
 
-    /** Shows the current video's state now (title, empty text, bars). */
+    /** A video did not play: the grid is back (there is no video now), with the reason over it. */
+    void showError(int code) {
+        update();
+        browse.showError(code);
+    }
+
+    void release() {
+        setTicking(false);
+        browse.release();
+    }
+
+    /** Shows the current video's state now (title, grid, bars). */
     void update() {
         boolean has = playback.hasVideo();
         boolean playing = playback.state() == EmbedContract.STATE_PLAYING;
-        boolean shown = PanelControls.visible(has, playing, dragging, SystemClock.uptimeMillis(), lastTouch);
-        empty.setVisibility(has ? View.GONE : View.VISIBLE);
+        browsing = browsing && has;
+        boolean grid = !has || browsing;
+        boolean shown = !grid && PanelControls.visible(has, playing, dragging, SystemClock.uptimeMillis(), lastTouch);
+        if (grid) {
+            browse.open();
+        }
+        browse.view().setVisibility(grid ? View.VISIBLE : View.GONE);
+        backToVideo.setVisibility(has ? View.VISIBLE : View.GONE);
+        browse.setPlaying(playback.videoId());
         topBar.setVisibility(shown ? View.VISIBLE : View.GONE);
-        controls.setVisibility(has && shown ? View.VISIBLE : View.GONE);
+        controls.setVisibility(shown ? View.VISIBLE : View.GONE);
         title.setText(playback.title());
         long d = playback.duration();
         long p = playback.position();

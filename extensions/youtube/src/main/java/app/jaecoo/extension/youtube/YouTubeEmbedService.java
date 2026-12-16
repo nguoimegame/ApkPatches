@@ -22,6 +22,8 @@ import app.jaecoo.youtube.IYouTubeEmbedCallback;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The YouTube card of JaecooApp's JLauncher, served from inside the patched YouTube: the card (list
@@ -34,7 +36,7 @@ import java.util.concurrent.Callable;
 public final class YouTubeEmbedService extends Service {
 
     private static final long MAIN_TIMEOUT_MS = 5000;
-    private static final int THUMB_CACHE_BYTES = 8 * 1024 * 1024;
+    private static final int THUMB_CACHE_BYTES = 16 * 1024 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     /** Main thread only: no attach may start the player again after onDestroy. */
@@ -44,6 +46,8 @@ public final class YouTubeEmbedService extends Service {
     private Playback playback;
     private Feed feed;
     private ThumbLoader thumbs;
+    /** One thread for both surfaces' lists, so they never write the list cache at once. */
+    private ExecutorService loader;
     private IYouTubeEmbedCallback callback;
     private IBinder.DeathRecipient death;
 
@@ -176,13 +180,12 @@ public final class YouTubeEmbedService extends Service {
         UiTheme theme = UiTheme.from(config, ui.getResources().getDisplayMetrics().density);
         SurfaceControlViewHost host = new SurfaceControlViewHost(ui, display, hostToken);
         if (surface == EmbedContract.SURFACE_PANEL) {
-            panel = new PanelUi(ui, theme, playback, panelActions());
+            panel = new PanelUi(ui, theme, feed, thumbs, loader, playback, panelActions());
             host.setView(panel.root(), width, height);
             panelHost = host;
             panel.setTicking(true);
         } else {
-            card = new CardUi(ui, theme, feed, thumbs, cardActions());
-            card.setOnVideoTap(v -> playback.toggle());
+            card = new CardUi(ui, theme, feed, thumbs, loader, playback, cardActions());
             card.setPanelOpen(route.isPanelOpen());
             host.setView(card.root(), width, height);
             cardHost = host;
@@ -220,7 +223,7 @@ public final class YouTubeEmbedService extends Service {
     private void releaseSurface(int surface) {
         if (surface == EmbedContract.SURFACE_PANEL) {
             if (panel != null) {
-                panel.setTicking(false);
+                panel.release();
             }
             if (panelHost != null) {
                 panelHost.release();
@@ -258,7 +261,7 @@ public final class YouTubeEmbedService extends Service {
         if (card != null) {
             card.setQueue(playback.hasPrevious(), playback.hasNext());
             if (route.cardShowsList()) {
-                card.showList();
+                card.showList(route.cardNowPlaying());
             } else {
                 card.showPlayer();
             }
@@ -272,22 +275,21 @@ public final class YouTubeEmbedService extends Service {
         return new CardUi.Actions() {
             @Override
             public void onPlay(List<String> ids, int index) {
+                route.browse(false);
                 playback.play(ids, index);
-            }
-
-            @Override
-            public void onPrevious() {
-                playback.previous();
-            }
-
-            @Override
-            public void onNext() {
-                playback.next();
+                applyRoute();
             }
 
             @Override
             public void onBackToList() {
-                playback.stop();
+                route.browse(true);
+                applyRoute();
+            }
+
+            @Override
+            public void onBackToPlayer() {
+                route.browse(false);
+                applyRoute();
             }
 
             @Override
@@ -319,6 +321,16 @@ public final class YouTubeEmbedService extends Service {
 
     private PanelUi.Actions panelActions() {
         return new PanelUi.Actions() {
+            @Override
+            public void onPlay(List<String> ids, int index) {
+                playback.play(ids, index);
+            }
+
+            @Override
+            public void onSignIn() {
+                tellHost(IYouTubeEmbedCallback::onSignInRequested);
+            }
+
             @Override
             public void onCollapse() {
                 tellHost(IYouTubeEmbedCallback::onCollapseRequested);
@@ -357,6 +369,7 @@ public final class YouTubeEmbedService extends Service {
             return;
         }
         thumbs = new ThumbLoader(THUMB_CACHE_BYTES);
+        loader = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-feed"));
         Locale locale = Locale.getDefault();
         String country = locale.getCountry().isEmpty() ? "US" : locale.getCountry();
         feed = new Feed(getCacheDir(), versionName(), locale.getLanguage(), country, new Auth(this),
@@ -380,6 +393,9 @@ public final class YouTubeEmbedService extends Service {
             public void onError(int code) {
                 if (card != null) {
                     card.showError(code);
+                }
+                if (panel != null) {
+                    panel.showError(code);
                 }
                 IYouTubeEmbedCallback cb = callback;
                 if (cb != null) {
@@ -442,6 +458,10 @@ public final class YouTubeEmbedService extends Service {
             if (thumbs != null) {
                 thumbs.release();
                 thumbs = null;
+            }
+            if (loader != null) {
+                loader.shutdownNow();
+                loader = null;
             }
             feed = null;
             unlinkCallback();

@@ -58,6 +58,11 @@ final class UiTheme {
             clampCorner(c.getFloat(EmbedContract.CONFIG_CORNER, 0f)));
     }
 
+    /** The same sizes and accent, white on near black: the panel stays dark whatever the host's theme. */
+    UiTheme onBlack() {
+        return new UiTheme(true, 0xFF101012, DEFAULT_TEXT, accent, vietnamese, density, scale, corner);
+    }
+
     int dp(float value) {
         return Math.round(value * density * scale);
     }
