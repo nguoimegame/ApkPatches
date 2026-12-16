@@ -39,4 +39,7 @@ interface IYouTubeEmbed {
 
     // true: keeps audio playing even when no surface is attached.
     void setAudioOnly(boolean enabled);
+
+    // Toggles play/pause (used by the floating mini bubble).
+    void togglePlayPause();
 }

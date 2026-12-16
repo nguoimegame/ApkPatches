@@ -126,6 +126,17 @@ public final class YouTubeEmbedService extends Service {
                 });
             }
         }
+
+        @Override
+        public void togglePlayPause() {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> {
+                    if (playback != null) {
+                        playback.toggle();
+                    }
+                });
+            }
+        }
     };
 
     @Override
