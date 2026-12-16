@@ -10,7 +10,7 @@ import app.jaecoo.youtube.IYouTubeEmbedCallback;
 // player for the panel, drawn by YouTube and shown inside JaecooApp through SurfaceControlViewHost.
 // One player is shared by both surfaces; only JaecooApp (com.example.jaecooapp) may call.
 interface IYouTubeEmbed {
-    int apiVersion(); // 2
+    int apiVersion(); // 3
 
     // surface: 0 = card, 1 = panel. Returns a Bundle holding the SurfacePackage under
     // "surface_package" (empty Bundle when the caller is refused).
@@ -36,4 +36,7 @@ interface IYouTubeEmbed {
 
     // Pauses playback (JLauncher covered or hidden).
     void pause();
+
+    // true: keeps audio playing even when no surface is attached.
+    void setAudioOnly(boolean enabled);
 }

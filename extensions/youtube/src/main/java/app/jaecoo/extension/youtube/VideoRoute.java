@@ -10,6 +10,7 @@ final class VideoRoute {
     private boolean panelAttached;
     private boolean panelOpen;
     private boolean hasVideo;
+    private boolean audioOnly;
 
     void attached(int surface) {
         set(surface, true);
@@ -27,6 +28,10 @@ final class VideoRoute {
         hasVideo = video;
     }
 
+    void audioOnly(boolean enabled) {
+        audioOnly = enabled;
+    }
+
     boolean isPanelOpen() {
         return panelOpen;
     }
@@ -39,9 +44,9 @@ final class VideoRoute {
         return cardAttached ? EmbedContract.SURFACE_CARD : -1;
     }
 
-    /** A video is loaded but has nowhere to show, and no panel is on its way. */
+    /** A video is loaded but has nowhere to show, no panel is on its way, and audio-only is off. */
     boolean shouldPause() {
-        return hasVideo && target() == -1 && !panelOpen;
+        return hasVideo && target() == -1 && !panelOpen && !audioOnly;
     }
 
     /** The card shows the list (not the player) while the panel is open or nothing is loaded. */

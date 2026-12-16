@@ -116,6 +116,16 @@ public final class YouTubeEmbedService extends Service {
                 });
             }
         }
+
+        @Override
+        public void setAudioOnly(boolean enabled) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> {
+                    route.audioOnly(enabled);
+                    applyRoute();
+                });
+            }
+        }
     };
 
     @Override
@@ -403,6 +413,7 @@ public final class YouTubeEmbedService extends Service {
             doDetach(EmbedContract.SURFACE_PANEL);
             doDetach(EmbedContract.SURFACE_CARD);
             route.panelOpen(false);
+            route.audioOnly(false);
             if (playback != null) {
                 playback.release();
                 playback = null;

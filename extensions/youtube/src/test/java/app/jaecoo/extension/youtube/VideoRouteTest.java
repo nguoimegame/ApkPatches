@@ -76,4 +76,34 @@ public class VideoRouteTest {
         route.detached(SURFACE_CARD);
         assertFalse(route.shouldPause());
     }
+
+    @Test
+    public void audioOnlyKeepsPlayingWhenNoSurfaceAttached() {
+        VideoRoute route = playingInCard();
+        route.audioOnly(true);
+        route.detached(SURFACE_CARD);
+        assertEquals(-1, route.target());
+        assertFalse(route.shouldPause());
+    }
+
+    @Test
+    public void disablingAudioOnlyWithNoSurfacePauses() {
+        VideoRoute route = playingInCard();
+        route.audioOnly(true);
+        route.detached(SURFACE_CARD);
+        route.audioOnly(false);
+        assertEquals(-1, route.target());
+        assertTrue(route.shouldPause());
+    }
+
+    @Test
+    public void attachingPanelWhileAudioOnlyRoutesVideoToPanel() {
+        VideoRoute route = playingInCard();
+        route.audioOnly(true);
+        route.detached(SURFACE_CARD);
+        route.panelOpen(true);
+        route.attached(SURFACE_PANEL);
+        assertEquals(SURFACE_PANEL, route.target());
+        assertFalse(route.shouldPause());
+    }
 }
