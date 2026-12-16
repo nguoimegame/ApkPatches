@@ -37,7 +37,8 @@ final class StreamDataSource extends BaseDataSource {
     static DataSource.Factory factory(MorpheStreams.Source source, String userAgent) {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(TIMEOUT_MS)
-            .setReadTimeoutMs(TIMEOUT_MS);
+            .setReadTimeoutMs(TIMEOUT_MS)
+            .setAllowCrossProtocolRedirects(true);
         if (userAgent != null && !userAgent.isEmpty()) {
             http.setUserAgent(userAgent);
         }

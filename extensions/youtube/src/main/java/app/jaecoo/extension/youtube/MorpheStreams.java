@@ -6,8 +6,11 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -21,7 +24,10 @@ import java.util.List;
 final class MorpheStreams {
 
     private static final String CAST = "app.morphe.extension.youtube.cast.";
+    private static final String SHARED = "app.morphe.extension.shared.";
     private static final int MAX_HEIGHT = 720;
+    private static final int PROBE_TIMEOUT_MS = 8_000;
+    private static volatile Object lastWorkingFallbackClient;
 
     /** The reflection into the app's cast classes failed: this YouTube build is not supported. */
     static final class UnsupportedBuild extends Exception {
@@ -109,8 +115,16 @@ final class MorpheStreams {
             String title = (String) field(streamsCls, "title").get(streams);
             Log.i(Embed.TAG, "streams video=" + field(streamCls, "height").getInt(video) + "p"
                 + field(streamCls, "fps").getInt(video));
-            return new Streams(source(streamCls, video), source(streamCls, audio), userAgent,
+            Streams primary = new Streams(source(streamCls, video), source(streamCls, audio), userAgent,
                 title == null ? "" : title);
+            if (probeStatus(primary.video.url, primary.userAgent) == HttpURLConnection.HTTP_FORBIDDEN) {
+                Log.w(Embed.TAG, "primary stream returned HTTP 403, trying fallback clients");
+                Streams fallback = fetchFallbackAfter403(videoId, primary.userAgent);
+                if (fallback != null) {
+                    return fallback;
+                }
+            }
+            return primary;
         } catch (Unavailable e) {
             throw e;
         } catch (ReflectiveOperationException | RuntimeException e) {
@@ -163,6 +177,160 @@ final class MorpheStreams {
             Log.w(Embed.TAG, "stream list unreadable, using the app's pick");
         }
         return method(streamsCls, "progressiveVideo", int.class).invoke(streams, MAX_HEIGHT);
+    }
+
+    /** Probes byte 0 of a stream url; returns HTTP status or 0 if unreachable. */
+    private static int probeStatus(String url, String userAgent) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(PROBE_TIMEOUT_MS);
+            conn.setReadTimeout(PROBE_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(true);
+            if (userAgent != null && !userAgent.isEmpty()) {
+                conn.setRequestProperty("User-Agent", userAgent);
+            }
+            conn.setRequestProperty("Range", "bytes=0-0");
+            return conn.getResponseCode();
+        } catch (IOException | RuntimeException e) {
+            return 0;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    /**
+     * When CastStreams' default client returns HTTP 403 on googlevideo.com, tries the remaining
+     * clients in BaseInAppDownloadsPatch.DOWNLOAD_CLIENTS one by one until a client returns 200/206.
+     */
+    private static Streams fetchFallbackAfter403(String videoId, String failedUserAgent) {
+        try {
+            Class<?> downloadsCls = Class.forName(SHARED + "patches.BaseInAppDownloadsPatch");
+            List<?> allClients = (List<?>) field(downloadsCls, "DOWNLOAD_CLIENTS").get(null);
+            if (allClients == null || allClients.isEmpty()) {
+                return null;
+            }
+            Class<?> clientTypeCls = Class.forName(SHARED + "spoof.ClientType");
+            Method getUserAgent = clientTypeCls.getMethod("getUserAgent");
+            List<Object> ordered = new ArrayList<>();
+            Object cached = lastWorkingFallbackClient;
+            if (cached != null && allClients.contains(cached)) {
+                ordered.add(cached);
+            }
+            for (Object c : allClients) {
+                if (c != null && !ordered.contains(c)) {
+                    String ua = (String) getUserAgent.invoke(c);
+                    if (failedUserAgent == null || !failedUserAgent.equals(ua)) {
+                        ordered.add(c);
+                    }
+                }
+            }
+            Class<?> reqCls = Class.forName(SHARED + "spoof.requests.StreamingDataRequest");
+            Method fetchReq = reqCls.getMethod("fetchRequestForDownload", String.class, List.class, clientTypeCls);
+            Method getStream = reqCls.getMethod("getStream");
+            Class<?> prCls = Class.forName(SHARED + "innertube.PlayerResponseOuterClass$PlayerResponse");
+            Method parseFrom = prCls.getMethod("parseFrom", byte[].class);
+
+            for (Object client : ordered) {
+                try {
+                    Object req = fetchReq.invoke(null, videoId, Collections.singletonList(client), client);
+                    if (req == null) {
+                        continue;
+                    }
+                    Object streamData = getStream.invoke(req);
+                    if (streamData == null) {
+                        continue;
+                    }
+                    byte[] raw = (byte[]) streamData.getClass().getMethod("streamingData").invoke(streamData);
+                    if (raw == null || raw.length == 0) {
+                        continue;
+                    }
+                    Object usedClient = streamData.getClass().getMethod("client").invoke(streamData);
+                    String ua = usedClient == null ? null : (String) getUserAgent.invoke(usedClient);
+                    Streams candidate = parsePlayerResponse(parseFrom.invoke(null, (Object) raw), ua);
+                    if (candidate == null) {
+                        continue;
+                    }
+                    int code = probeStatus(candidate.video.url, candidate.userAgent);
+                    if (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) {
+                        lastWorkingFallbackClient = usedClient;
+                        Log.i(Embed.TAG, "fallback stream ready via " + usedClient);
+                        return candidate;
+                    }
+                    Log.w(Embed.TAG, "fallback client " + usedClient + " returned HTTP " + code);
+                } catch (Throwable t) {
+                    Log.w(Embed.TAG, "fallback client " + client + " failed", t);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(Embed.TAG, "fallback client lookup unavailable", t);
+        }
+        return null;
+    }
+
+    private static Streams parsePlayerResponse(Object playerResponse, String userAgent)
+        throws ReflectiveOperationException {
+        Object streamingData = playerResponse.getClass().getMethod("getStreamingData").invoke(playerResponse);
+        if (streamingData == null) {
+            return null;
+        }
+        List<?> formats = (List<?>) streamingData.getClass().getMethod("getAdaptiveFormatsList").invoke(streamingData);
+        if (formats == null || formats.isEmpty()) {
+            return null;
+        }
+        List<Object> videoCandidates = new ArrayList<>();
+        Object bestAudio = null;
+        int bestAudioBitrate = -1;
+        for (Object f : formats) {
+            Class<?> fc = f.getClass();
+            String url = (String) fc.getMethod("getUrl").invoke(f);
+            long len = (Long) fc.getMethod("getContentLength").invoke(f);
+            String mime = (String) fc.getMethod("getMimeType").invoke(f);
+            if (url == null || url.isEmpty() || len <= 0 || mime == null) {
+                continue;
+            }
+            if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
+                videoCandidates.add(f);
+            } else if (mime.startsWith("audio/mp4") && mime.contains("mp4a") && !url.contains("drc=1")) {
+                int bitrate = (Integer) fc.getMethod("getBitrate").invoke(f);
+                if (bitrate > bestAudioBitrate) {
+                    bestAudioBitrate = bitrate;
+                    bestAudio = f;
+                }
+            }
+        }
+        if (videoCandidates.isEmpty() || bestAudio == null) {
+            return null;
+        }
+        int[] heights = new int[videoCandidates.size()];
+        int[] rates = new int[videoCandidates.size()];
+        for (int i = 0; i < heights.length; i++) {
+            Object v = videoCandidates.get(i);
+            heights[i] = (Integer) v.getClass().getMethod("getHeight").invoke(v);
+            rates[i] = (Integer) v.getClass().getMethod("getFps").invoke(v);
+        }
+        int idx = StreamChoice.pick(heights, rates, MAX_HEIGHT);
+        if (idx < 0) {
+            return null;
+        }
+        Object chosenVideo = videoCandidates.get(idx);
+        String title = "";
+        Object details = playerResponse.getClass().getMethod("getVideoDetails").invoke(playerResponse);
+        if (details != null) {
+            String t = (String) details.getClass().getMethod("getTitle").invoke(details);
+            if (t != null) {
+                title = t;
+            }
+        }
+        Source videoSource = new Source(
+            (String) chosenVideo.getClass().getMethod("getUrl").invoke(chosenVideo),
+            (Long) chosenVideo.getClass().getMethod("getContentLength").invoke(chosenVideo));
+        Source audioSource = new Source(
+            (String) bestAudio.getClass().getMethod("getUrl").invoke(bestAudio),
+            (Long) bestAudio.getClass().getMethod("getContentLength").invoke(bestAudio));
+        return new Streams(videoSource, audioSource, userAgent, title);
     }
 
     private static Method method(Class<?> cls, String name, Class<?>... params) throws NoSuchMethodException {
