@@ -17,7 +17,7 @@ import java.io.IOException;
  */
 final class StreamDataSource extends BaseDataSource {
 
-    private static final long CHUNK_BYTES = 4L * 1024 * 1024;
+    static final long CHUNK_BYTES = 4L * 1024 * 1024;
     private static final int TIMEOUT_MS = 20_000;
 
     private final DataSource http;
@@ -108,7 +108,13 @@ final class StreamDataSource extends BaseDataSource {
         closeChunk();
         // Set first: a source whose open failed must be closed too.
         httpOpen = true;
-        http.open(spec.buildUpon().setPosition(chunks.position()).setLength(chunks.remaining()).build());
+        try {
+            http.open(spec.buildUpon().setPosition(chunks.position()).setLength(chunks.remaining()).build());
+        } catch (app.jaecoo.media3.datasource.HttpDataSource.InvalidResponseCodeException e) {
+            android.util.Log.w(Embed.TAG, "chunk http " + e.responseCode + " pos=" + chunks.position()
+                + " len=" + chunks.remaining() + " total=" + contentLength);
+            throw e;
+        }
     }
 
     private void closeChunk() throws IOException {

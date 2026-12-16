@@ -47,6 +47,8 @@ final class Playback {
     private TextureView view;
     private String videoId;
     private String title = "";
+    private String currentUserAgent;
+    private boolean triedFallback;
     private int state = EmbedContract.STATE_IDLE;
     private int generation;
 
@@ -134,6 +136,8 @@ final class Playback {
         }
         videoId = id;
         title = "";
+        currentUserAgent = null;
+        triedFallback = false;
         final int gen = generation;
         setState(EmbedContract.STATE_LOADING);
         fetcher.execute(() -> {
@@ -235,6 +239,7 @@ final class Playback {
 
     private void start(MorpheStreams.Streams s) {
         title = s.title;
+        currentUserAgent = s.userAgent;
         ExoPlayer p = ensurePlayer();
         p.setMediaSource(new MergingMediaSource(mediaSource(s.video, s.userAgent), mediaSource(s.audio, s.userAgent)));
         p.prepare();
@@ -310,8 +315,14 @@ final class Playback {
 
             @Override
             public void onPlayerError(PlaybackException error) {
-                int detail = PlaybackFailure.ofPlayer(error.errorCode, httpStatus(error));
+                int http = httpStatus(error);
+                int detail = PlaybackFailure.ofPlayer(error.errorCode, http);
                 Log.w(Embed.TAG, "player error " + error.getErrorCodeName() + " (" + detail + ")");
+                if (http == 403 && !triedFallback && videoId != null) {
+                    triedFallback = true;
+                    retryWithFallback(videoId, generation, currentUserAgent, detail);
+                    return;
+                }
                 stop();
                 listener.onError(detail);
             }
@@ -328,6 +339,29 @@ final class Playback {
             }
         }
         return 0;
+    }
+
+    private void retryWithFallback(String id, int gen, String failedUserAgent, int originalDetail) {
+        Log.w(Embed.TAG, "retrying with fallback clients after runtime HTTP 403");
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
+        setState(EmbedContract.STATE_LOADING);
+        fetcher.execute(() -> {
+            MorpheStreams.Streams fallback = MorpheStreams.fetchFallbackAfter403(id, failedUserAgent);
+            main.post(() -> {
+                if (gen != generation) {
+                    return;
+                }
+                if (fallback != null) {
+                    start(fallback);
+                } else {
+                    stop();
+                    listener.onError(originalDetail);
+                }
+            });
+        });
     }
 
     private void setState(int newState) {

@@ -91,6 +91,18 @@ final class MorpheStreams {
             throw new UnsupportedBuild(e);
         }
 
+        // When a previous video already found a working fallback client after HTTP 403, try it
+        // first so subsequent videos do not pay for a doomed CastStreams + probe roundtrip.
+        Object cachedClient = lastWorkingFallbackClient;
+        if (cachedClient != null) {
+            Streams cached = fetchWithClient(videoId, cachedClient);
+            if (cached != null) {
+                Log.i(Embed.TAG, "stream ready via cached fallback " + cachedClient);
+                return cached;
+            }
+            lastWorkingFallbackClient = null;
+        }
+
         Object streams;
         try {
             streams = fetch.invoke(null, videoId);
@@ -117,8 +129,11 @@ final class MorpheStreams {
                 + field(streamCls, "fps").getInt(video));
             Streams primary = new Streams(source(streamCls, video), source(streamCls, audio), userAgent,
                 title == null ? "" : title);
-            if (probeStatus(primary.video.url, primary.userAgent) == HttpURLConnection.HTTP_FORBIDDEN) {
-                Log.w(Embed.TAG, "primary stream returned HTTP 403, trying fallback clients");
+            int videoCode = probeChunk(primary.video, primary.userAgent, "video");
+            int audioCode = probeChunk(primary.audio, primary.userAgent, "audio");
+            Log.i(Embed.TAG, "primary probe video=" + videoCode + " audio=" + audioCode);
+            if (!isPlayableStatus(videoCode) || !isPlayableStatus(audioCode)) {
+                Log.w(Embed.TAG, "primary stream rejected (v=" + videoCode + " a=" + audioCode + "), trying fallback clients");
                 Streams fallback = fetchFallbackAfter403(videoId, primary.userAgent);
                 if (fallback != null) {
                     return fallback;
@@ -179,20 +194,26 @@ final class MorpheStreams {
         return method(streamsCls, "progressiveVideo", int.class).invoke(streams, MAX_HEIGHT);
     }
 
-    /** Probes byte 0 of a stream url; returns HTTP status or 0 if unreachable. */
-    private static int probeStatus(String url, String userAgent) {
+    private static boolean isPlayableStatus(int code) {
+        return code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL;
+    }
+
+    /** Probes the exact first chunk range StreamDataSource will request; returns HTTP status or 0. */
+    private static int probeChunk(Source source, String userAgent, String kind) {
+        long end = source.contentLength > 0 ? Math.min(StreamDataSource.CHUNK_BYTES, source.contentLength) - 1 : 0;
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn = (HttpURLConnection) new URL(source.url).openConnection();
             conn.setConnectTimeout(PROBE_TIMEOUT_MS);
             conn.setReadTimeout(PROBE_TIMEOUT_MS);
             conn.setInstanceFollowRedirects(true);
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
             }
-            conn.setRequestProperty("Range", "bytes=0-0");
+            conn.setRequestProperty("Range", "bytes=0-" + end);
             return conn.getResponseCode();
         } catch (IOException | RuntimeException e) {
+            Log.w(Embed.TAG, "probe " + kind + " failed: " + e.getClass().getSimpleName());
             return 0;
         } finally {
             if (conn != null) {
@@ -205,7 +226,7 @@ final class MorpheStreams {
      * When CastStreams' default client returns HTTP 403 on googlevideo.com, tries the remaining
      * clients in BaseInAppDownloadsPatch.DOWNLOAD_CLIENTS one by one until a client returns 200/206.
      */
-    private static Streams fetchFallbackAfter403(String videoId, String failedUserAgent) {
+    static Streams fetchFallbackAfter403(String videoId, String failedUserAgent) {
         try {
             Class<?> downloadsCls = Class.forName(SHARED + "patches.BaseInAppDownloadsPatch");
             List<?> allClients = (List<?>) field(downloadsCls, "DOWNLOAD_CLIENTS").get(null);
@@ -227,45 +248,57 @@ final class MorpheStreams {
                     }
                 }
             }
+            for (Object client : ordered) {
+                Streams candidate = fetchWithClient(videoId, client);
+                if (candidate != null) {
+                    lastWorkingFallbackClient = client;
+                    Log.i(Embed.TAG, "fallback stream ready via " + client);
+                    return candidate;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(Embed.TAG, "fallback client lookup unavailable", t);
+        }
+        return null;
+    }
+
+    /** Fetches streams via a single Morphe ClientType and verifies both video and audio first chunks. */
+    private static Streams fetchWithClient(String videoId, Object client) {
+        try {
+            Class<?> clientTypeCls = Class.forName(SHARED + "spoof.ClientType");
+            Method getUserAgent = clientTypeCls.getMethod("getUserAgent");
             Class<?> reqCls = Class.forName(SHARED + "spoof.requests.StreamingDataRequest");
             Method fetchReq = reqCls.getMethod("fetchRequestForDownload", String.class, List.class, clientTypeCls);
             Method getStream = reqCls.getMethod("getStream");
             Class<?> prCls = Class.forName(SHARED + "innertube.PlayerResponseOuterClass$PlayerResponse");
             Method parseFrom = prCls.getMethod("parseFrom", byte[].class);
 
-            for (Object client : ordered) {
-                try {
-                    Object req = fetchReq.invoke(null, videoId, Collections.singletonList(client), client);
-                    if (req == null) {
-                        continue;
-                    }
-                    Object streamData = getStream.invoke(req);
-                    if (streamData == null) {
-                        continue;
-                    }
-                    byte[] raw = (byte[]) streamData.getClass().getMethod("streamingData").invoke(streamData);
-                    if (raw == null || raw.length == 0) {
-                        continue;
-                    }
-                    Object usedClient = streamData.getClass().getMethod("client").invoke(streamData);
-                    String ua = usedClient == null ? null : (String) getUserAgent.invoke(usedClient);
-                    Streams candidate = parsePlayerResponse(parseFrom.invoke(null, (Object) raw), ua);
-                    if (candidate == null) {
-                        continue;
-                    }
-                    int code = probeStatus(candidate.video.url, candidate.userAgent);
-                    if (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) {
-                        lastWorkingFallbackClient = usedClient;
-                        Log.i(Embed.TAG, "fallback stream ready via " + usedClient);
-                        return candidate;
-                    }
-                    Log.w(Embed.TAG, "fallback client " + usedClient + " returned HTTP " + code);
-                } catch (Throwable t) {
-                    Log.w(Embed.TAG, "fallback client " + client + " failed", t);
-                }
+            Object req = fetchReq.invoke(null, videoId, Collections.singletonList(client), client);
+            if (req == null) {
+                return null;
             }
+            Object streamData = getStream.invoke(req);
+            if (streamData == null) {
+                return null;
+            }
+            byte[] raw = (byte[]) streamData.getClass().getMethod("streamingData").invoke(streamData);
+            if (raw == null || raw.length == 0) {
+                return null;
+            }
+            Object usedClient = streamData.getClass().getMethod("client").invoke(streamData);
+            String ua = usedClient == null ? null : (String) getUserAgent.invoke(usedClient);
+            Streams candidate = parsePlayerResponse(parseFrom.invoke(null, (Object) raw), ua);
+            if (candidate == null) {
+                return null;
+            }
+            int vCode = probeChunk(candidate.video, candidate.userAgent, "fb-video");
+            int aCode = probeChunk(candidate.audio, candidate.userAgent, "fb-audio");
+            if (isPlayableStatus(vCode) && isPlayableStatus(aCode)) {
+                return candidate;
+            }
+            Log.w(Embed.TAG, "fallback client " + usedClient + " returned HTTP v=" + vCode + " a=" + aCode);
         } catch (Throwable t) {
-            Log.w(Embed.TAG, "fallback client lookup unavailable", t);
+            Log.w(Embed.TAG, "fallback client " + client + " failed", t);
         }
         return null;
     }
