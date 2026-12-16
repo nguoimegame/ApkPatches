@@ -105,6 +105,8 @@ YOUTUBE_REQUIRED_FIELDS = (
     _YT_STREAM + '->contentLength:',
     _YT_STREAM + '->height:',
     _YT_STREAM + '->fps:',
+    # the download clients MorpheStreams falls back to when the primary stream is refused (403)
+    'Lapp/morphe/extension/shared/patches/BaseInAppDownloadsPatch;->DOWNLOAD_CLIENTS:',
 )
 VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
 SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'

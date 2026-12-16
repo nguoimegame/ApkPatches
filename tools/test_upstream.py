@@ -1406,11 +1406,12 @@ class YouTubeUpstreamTest(unittest.TestCase):
                            'youtube', 'MorpheStreams.java')
         with open(src, encoding='utf-8') as f:
             code = f.read()
-        owners = {'streamsCls': 'CastStreams;', 'streamCls': 'CastStreams$Stream;'}
+        owners = {'streamsCls': 'youtube/cast/CastStreams;', 'streamCls': 'youtube/cast/CastStreams$Stream;',
+                  'downloadsCls': 'shared/patches/BaseInAppDownloadsPatch;'}
         looked_up = re.findall(r'\b(method|field)\((\w+), "(\w+)"', code)
         self.assertTrue(looked_up)
         for kind, owner, name in looked_up:
-            prefix = f'Lapp/morphe/extension/youtube/cast/{owners[owner]}->{name}' + ('(' if kind == 'method' else ':')
+            prefix = f'Lapp/morphe/extension/{owners[owner]}->{name}' + ('(' if kind == 'method' else ':')
             required = upstream.YOUTUBE_REQUIRED_METHODS if kind == 'method' else upstream.YOUTUBE_REQUIRED_FIELDS
             self.assertTrue(any(r.startswith(prefix) for r in required), prefix)
         self.assertNotIn('getDeclaredConstructor', code)
