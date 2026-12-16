@@ -25,4 +25,7 @@ oneway interface IYouTubeEmbedCallback {
 
     // The panel's close button: JaecooApp stops the video and closes the panel.
     void onCloseRequested();
+
+    // Since apiVersion 4: the card or panel's split button: JaecooApp opens Maps + YouTube split screen.
+    void onSplitRequested();
 }

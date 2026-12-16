@@ -31,6 +31,8 @@ final class PanelUi {
         void onCollapse();
 
         void onClose();
+
+        void onSplit();
     }
 
     private static final long TICK_MS = 500;
@@ -99,6 +101,8 @@ final class PanelUi {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        topBar.addView(roundButton(context, theme, Glyph.Kind.SPLIT, theme.t("Chia đôi màn hình", "Split screen"),
+            v -> actions.onSplit()));
         topBar.addView(roundButton(context, theme, Glyph.Kind.COLLAPSE, theme.t("Thu nhỏ", "Collapse"),
             v -> actions.onCollapse()));
         topBar.addView(roundButton(context, theme, Glyph.Kind.CLOSE, theme.t("Đóng", "Close"),

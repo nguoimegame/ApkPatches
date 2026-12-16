@@ -51,6 +51,8 @@ final class CardUi {
         void onExpand();
 
         void onCollapse();
+
+        void onSplit();
     }
 
     private static final String[] TABS = {Feed.HOME, Feed.SUBSCRIPTIONS};
@@ -71,7 +73,9 @@ final class CardUi {
     private final LinearLayout listPane;
     private final TextView[] tabViews = new TextView[TABS.length];
     private final ImageView refresh;
+    private final ImageView split;
     private final ImageView expand;
+    private final ImageView playerSplit;
     private final ImageView playerExpand;
     private boolean panelOpen;
     private final ListView list;
@@ -129,6 +133,11 @@ final class CardUi {
         refresh = theme.icon(context, Glyph.Kind.REFRESH, theme.secondary, 0, 32, theme.t("Làm mới", "Refresh"));
         refresh.setOnClickListener(v -> load(true));
         tabs.addView(refresh, new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32)));
+        split = theme.icon(context, Glyph.Kind.SPLIT, theme.text, 0, 32, theme.t("Chia đôi màn hình", "Split screen"));
+        split.setOnClickListener(v -> actions.onSplit());
+        LinearLayout.LayoutParams splitLp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
+        splitLp.setMarginStart(theme.dp(4));
+        tabs.addView(split, splitLp);
         expand = theme.icon(context, Glyph.Kind.EXPAND, theme.text, 0, 32, theme.t("Mở rộng", "Expand"));
         expand.setOnClickListener(v -> {
             if (panelOpen) {
@@ -185,6 +194,12 @@ final class CardUi {
         FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.START);
         backLp.setMargins(theme.dp(6), theme.dp(6), 0, 0);
         playerPane.addView(back, backLp);
+        playerSplit = theme.icon(context, Glyph.Kind.SPLIT, Color.WHITE, 0x80000000, 34,
+            theme.t("Chia đôi màn hình", "Split screen"));
+        playerSplit.setOnClickListener(v -> actions.onSplit());
+        FrameLayout.LayoutParams splitPlayerLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.END);
+        splitPlayerLp.setMargins(0, theme.dp(6), theme.dp(46), 0);
+        playerPane.addView(playerSplit, splitPlayerLp);
         playerExpand = theme.icon(context, Glyph.Kind.EXPAND, Color.WHITE, 0x80000000, 34, theme.t("Mở rộng", "Expand"));
         playerExpand.setOnClickListener(v -> actions.onExpand());
         FrameLayout.LayoutParams expandPlayerLp = new FrameLayout.LayoutParams(theme.dp(34), theme.dp(34), Gravity.TOP | Gravity.END);
@@ -402,6 +417,7 @@ final class CardUi {
         root.setBackgroundColor(theme.background);
         theme.round(root);
         ((Glyph) refresh.getDrawable()).setColor(theme.secondary);
+        ((Glyph) split.getDrawable()).setColor(theme.text);
         ((Glyph) expand.getDrawable()).setColor(theme.text);
         for (int i = 0; i < tabViews.length; i++) {
             styleTab(tabViews[i], i == tab);

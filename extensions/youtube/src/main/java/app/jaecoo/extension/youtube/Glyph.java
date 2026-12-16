@@ -16,7 +16,7 @@ import android.graphics.drawable.Drawable;
  */
 final class Glyph extends Drawable {
 
-    enum Kind { EXPAND, COLLAPSE, CLOSE, BACK, REFRESH, PLAY, PAUSE, REWIND, FORWARD, PREVIOUS, NEXT }
+    enum Kind { EXPAND, COLLAPSE, SPLIT, CLOSE, BACK, REFRESH, PLAY, PAUSE, REWIND, FORWARD, PREVIOUS, NEXT }
 
     private Kind kind;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -67,6 +67,10 @@ final class Glyph extends Drawable {
             case COLLAPSE:
                 canvas.drawRoundRect(new RectF(3, 5, 21, 19), 2, 2, stroke);
                 canvas.drawRoundRect(new RectF(12, 12, 18.5f, 16.5f), 1, 1, fill);
+                break;
+            case SPLIT:
+                canvas.drawRoundRect(new RectF(4, 3.5f, 20, 10.5f), 2, 2, stroke);
+                canvas.drawRoundRect(new RectF(4, 13.5f, 20, 20.5f), 2, 2, stroke);
                 break;
             case CLOSE:
                 path.moveTo(6, 6);
