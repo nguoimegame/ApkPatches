@@ -316,6 +316,11 @@ public final class YouTubeEmbedService extends Service {
             public void onSplit() {
                 tellHost(IYouTubeEmbedCallback::onSplitRequested);
             }
+
+            @Override
+            public void onClose() {
+                tellHost(IYouTubeEmbedCallback::onCloseRequested);
+            }
         };
     }
 
@@ -344,6 +349,11 @@ public final class YouTubeEmbedService extends Service {
             @Override
             public void onSplit() {
                 tellHost(IYouTubeEmbedCallback::onSplitRequested);
+            }
+
+            @Override
+            public void onExpand() {
+                tellHost(IYouTubeEmbedCallback::onExpandRequested);
             }
         };
     }

@@ -5,7 +5,7 @@ package app.jaecoo.extension.youtube;
  * JaecooApp's YouTubeEmbedContract; see ../JaecooApp/docs/youtube-embed-contract.md.
  */
 public final class EmbedContract {
-    public static final int API_VERSION = 4;
+    public static final int API_VERSION = 5;
 
     public static final int SURFACE_CARD = 0;
     public static final int SURFACE_PANEL = 1;
@@ -31,6 +31,12 @@ public final class EmbedContract {
     public static final String CONFIG_SCALE = "scale";
     /** Optional: the host's corner radius in px; the card and panel round their corners to it. */
     public static final String CONFIG_CORNER = "corner";
+    /**
+     * Optional string lists: the buttons the card and the panel show, in order, from "split", "expand", "collapse",
+     * "close" (contract v5). JaecooApp decides them from where YouTube sits; missing keeps the v4 buttons.
+     */
+    public static final String CONFIG_CARD_BUTTONS = "card_buttons";
+    public static final String CONFIG_PANEL_BUTTONS = "panel_buttons";
 
     /** The only package allowed to call the embed service. */
     public static final String HOST_PACKAGE = "com.example.jaecooapp";

@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import java.util.List;
 import java.util.Locale;
 
 /** Colours, language and sizes of the embedded UI, from JaecooApp's host config. */
@@ -30,9 +31,12 @@ final class UiTheme {
     final float scale;
     /** The host's corner radius in px: the embedded UI rounds its corners to match the card. */
     final float corner;
+    /** The host's buttons for the card and the panel (HostButtons ids); null: the host sent none. */
+    final List<String> cardButtons;
+    final List<String> panelButtons;
 
     private UiTheme(boolean night, int background, int text, int accent, boolean vietnamese, float density, float scale,
-                    float corner) {
+                    float corner, List<String> cardButtons, List<String> panelButtons) {
         this.night = night;
         this.background = background;
         this.text = text;
@@ -42,6 +46,8 @@ final class UiTheme {
         this.density = density;
         this.scale = scale;
         this.corner = corner;
+        this.cardButtons = cardButtons;
+        this.panelButtons = panelButtons;
     }
 
     static UiTheme from(Bundle config, float density) {
@@ -55,12 +61,15 @@ final class UiTheme {
             locale.startsWith("vi"),
             density,
             clampScale(c.getFloat(EmbedContract.CONFIG_SCALE, 1f)),
-            clampCorner(c.getFloat(EmbedContract.CONFIG_CORNER, 0f)));
+            clampCorner(c.getFloat(EmbedContract.CONFIG_CORNER, 0f)),
+            HostButtons.read(c, EmbedContract.CONFIG_CARD_BUTTONS),
+            HostButtons.read(c, EmbedContract.CONFIG_PANEL_BUTTONS));
     }
 
     /** The same sizes and accent, white on near black: the panel stays dark whatever the host's theme. */
     UiTheme onBlack() {
-        return new UiTheme(true, 0xFF101012, DEFAULT_TEXT, accent, vietnamese, density, scale, corner);
+        return new UiTheme(true, 0xFF101012, DEFAULT_TEXT, accent, vietnamese, density, scale, corner, cardButtons,
+            panelButtons);
     }
 
     int dp(float value) {

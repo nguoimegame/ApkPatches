@@ -30,30 +30,30 @@ import java.util.concurrent.ExecutorService;
  */
 final class PanelUi {
 
-    interface Actions {
+    interface Actions extends HostButtons.Actions {
         /** A video of the grid was tapped: [ids] is the whole list, [index] the tapped one. */
         void onPlay(List<String> ids, int index);
 
         void onSignIn();
-
-        void onCollapse();
-
-        void onClose();
-
-        void onSplit();
     }
 
     private static final long TICK_MS = 500;
     private static final long SKIP_MS = 10_000;
     private static final int SCRIM = 0xB0000000;
 
+    private final Context context;
+    private final Actions actions;
     private final Playback playback;
+    private UiTheme theme;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final FrameLayout root;
     private final TextureView video;
     private final BrowsePane browse;
     private final ImageView backToVideo;
     private final LinearLayout topBar;
+    /** The host's buttons in the title bar and in the grid's header. */
+    private final LinearLayout topButtons;
+    private final LinearLayout browseButtons;
     private final LinearLayout controls;
     private final TextView title;
     private final SeekBar seek;
@@ -81,7 +81,10 @@ final class PanelUi {
 
     PanelUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, Playback playback,
             Actions actions) {
+        this.context = context;
+        this.actions = actions;
         this.playback = playback;
+        this.theme = theme;
         root = new FrameLayout(context);
         root.setBackgroundColor(Color.BLACK);
         theme.round(root);
@@ -106,12 +109,9 @@ final class PanelUi {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-        topBar.addView(roundButton(context, theme, Glyph.Kind.SPLIT, theme.t("Chia đôi màn hình", "Split screen"),
-            v -> actions.onSplit()));
-        topBar.addView(roundButton(context, theme, Glyph.Kind.COLLAPSE, theme.t("Thu nhỏ", "Collapse"),
-            v -> actions.onCollapse()));
-        topBar.addView(roundButton(context, theme, Glyph.Kind.CLOSE, theme.t("Đóng", "Close"),
-            v -> actions.onClose()));
+        topButtons = new LinearLayout(context);
+        topButtons.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.addView(topButtons, new LinearLayout.LayoutParams(-2, -2));
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         controls = new LinearLayout(context);
@@ -201,12 +201,10 @@ final class PanelUi {
                 update();
             });
         browse.header().addView(backToVideo);
-        browse.header().addView(roundButton(context, theme, Glyph.Kind.SPLIT,
-            theme.t("Chia đôi màn hình", "Split screen"), v -> actions.onSplit()));
-        browse.header().addView(roundButton(context, theme, Glyph.Kind.COLLAPSE, theme.t("Thu nhỏ", "Collapse"),
-            v -> actions.onCollapse()));
-        browse.header().addView(roundButton(context, theme, Glyph.Kind.CLOSE, theme.t("Đóng", "Close"),
-            v -> actions.onClose()));
+        browseButtons = new LinearLayout(context);
+        browseButtons.setGravity(Gravity.CENTER_VERTICAL);
+        browse.header().addView(browseButtons, new LinearLayout.LayoutParams(-2, -2));
+        showHostButtons();
         root.addView(browse.view(), new FrameLayout.LayoutParams(-1, -1));
 
         // A tap on the video shows the bars, or hides them when they show.
@@ -221,10 +219,25 @@ final class PanelUi {
         return root;
     }
 
-    /** The host's look changed: only the corners follow it (the player stays black and white). */
+    /** The host's look changed: the corners and the host's buttons follow it (the player stays black and white). */
     void setTheme(UiTheme theme) {
+        this.theme = theme;
         theme.round(root);
         browse.setTheme(theme.onBlack());
+        showHostButtons();
+    }
+
+    /** The host's buttons, or the v4 ones for a host that names none, in the title bar and the grid's header. */
+    private void showHostButtons() {
+        List<String> ids = theme.panelButtons != null ? theme.panelButtons : HostButtons.LEGACY_PANEL;
+        topButtons.removeAllViews();
+        browseButtons.removeAllViews();
+        for (String id : ids) {
+            topButtons.addView(roundButton(context, theme, HostButtons.glyph(id), HostButtons.label(theme, id),
+                v -> HostButtons.press(actions, id)));
+            browseButtons.addView(roundButton(context, theme, HostButtons.glyph(id), HostButtons.label(theme, id),
+                v -> HostButtons.press(actions, id)));
+        }
     }
 
     TextureView videoView() {
