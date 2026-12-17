@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 public final class YouTubeEmbedService extends Service {
 
     private static final long MAIN_TIMEOUT_MS = 5000;
+    private static final int MAX_QUERY = 200;
     private static final int THUMB_CACHE_BYTES = 16 * 1024 * 1024;
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -132,6 +133,13 @@ public final class YouTubeEmbedService extends Service {
         }
 
         @Override
+        public void search(String query) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> doSearch(query));
+            }
+        }
+
+        @Override
         public void togglePlayPause() {
             if (CallerGate.allowed(YouTubeEmbedService.this)) {
                 post(() -> {
@@ -211,6 +219,24 @@ public final class YouTubeEmbedService extends Service {
             if (card != null && config != null) {
                 card.setTheme(UiTheme.from(config, card.root().getResources().getDisplayMetrics().density));
             }
+        }
+    }
+
+    private void doSearch(String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.length() > MAX_QUERY) {
+            q = q.substring(0, MAX_QUERY);
+        }
+        if (panel != null) {
+            panel.search(q);
+        }
+        if (card != null) {
+            card.search(q);
+        }
+        if (!q.isEmpty()) {
+            // The card shows the results, not the video playing in it.
+            route.browse(true);
+            applyRoute();
         }
     }
 

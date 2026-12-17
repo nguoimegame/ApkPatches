@@ -45,6 +45,13 @@ final class FeedParser {
             if (renderer == null) {
                 renderer = object.optJSONObject("compactVideoRenderer");
             }
+            if (renderer == null) {
+                // Search results.
+                renderer = object.optJSONObject("videoWithContextRenderer");
+            }
+            if (renderer == null) {
+                renderer = object.optJSONObject("videoRenderer");
+            }
             if (renderer != null) {
                 FeedVideo video = video(renderer);
                 if (video != null) {
@@ -76,10 +83,21 @@ final class FeedParser {
         if (id.length() != 11 || length.isEmpty()) {
             return null;
         }
+        String title = text(r.optJSONObject("title"));
+        if (title.isEmpty()) {
+            title = text(r.optJSONObject("headline"));
+        }
+        String channel = text(r.optJSONObject("shortBylineText"));
+        if (channel.isEmpty()) {
+            channel = text(r.optJSONObject("longBylineText"));
+        }
+        if (channel.isEmpty()) {
+            channel = text(r.optJSONObject("ownerText"));
+        }
         return new FeedVideo(
             id,
-            text(r.optJSONObject("title")),
-            text(r.optJSONObject("shortBylineText")),
+            title,
+            channel,
             length,
             text(r.optJSONObject("publishedTimeText")),
             thumb(r.optJSONObject("thumbnail")));

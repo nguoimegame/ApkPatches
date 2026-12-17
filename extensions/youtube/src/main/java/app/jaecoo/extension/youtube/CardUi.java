@@ -274,6 +274,11 @@ final class CardUi {
         }
     }
 
+    /** The host's search field: the list shows the results of [query] (an empty one goes back to the tabs). */
+    void search(String query) {
+        browse.search(query);
+    }
+
     /** A playback error: a short message over the list. */
     void showError(int code) {
         showList(false);

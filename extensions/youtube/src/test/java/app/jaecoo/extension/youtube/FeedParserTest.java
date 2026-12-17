@@ -67,4 +67,16 @@ public class FeedParserTest {
         assertEquals(0, page.videos.size());
         assertNull(page.continuation);
     }
+
+    @Test
+    public void searchResultsReadHeadlineAndOwnerAndSkipLiveWithoutLength() throws Exception {
+        FeedPage page = FeedParser.parse(load("search.json"));
+        assertEquals(2, page.videos.size());
+        assertEquals("Found one", page.videos.get(0).title);
+        assertEquals("Chan A", page.videos.get(0).channel);
+        assertEquals("3:45", page.videos.get(0).length);
+        assertEquals("Found two", page.videos.get(1).title);
+        assertEquals("Chan B", page.videos.get(1).channel);
+        assertEquals("NEXT_SEARCH", page.continuation);
+    }
 }

@@ -10,7 +10,7 @@ import app.jaecoo.youtube.IYouTubeEmbedCallback;
 // player for the panel, drawn by YouTube and shown inside JaecooApp through SurfaceControlViewHost.
 // One player is shared by both surfaces; only JaecooApp (com.example.jaecooapp) may call.
 interface IYouTubeEmbed {
-    int apiVersion(); // 5
+    int apiVersion(); // 6
 
     // surface: 0 = card, 1 = panel. Returns a Bundle holding the SurfacePackage under
     // "surface_package" (empty Bundle when the caller is refused).
@@ -42,4 +42,9 @@ interface IYouTubeEmbed {
 
     // Toggles play/pause (used by the floating mini bubble).
     void togglePlayPause();
+
+    // Shows the search results of [query] in the video list of whichever surface is drawn (from version 6; the host
+    // draws the search field, because the keyboard works in the host's window and not in the embedded one). An empty
+    // query goes back to the home and subscriptions tabs.
+    void search(String query);
 }

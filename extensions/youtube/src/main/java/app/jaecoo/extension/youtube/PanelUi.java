@@ -260,6 +260,17 @@ final class PanelUi {
         }
     }
 
+    /** The host's search field: the grid shows the results of [query] (an empty one goes back to the tabs). */
+    void search(String query) {
+        boolean any = query != null && !query.trim().isEmpty();
+        if (any) {
+            browsing = true;
+            touched();
+        }
+        browse.search(query);
+        update();
+    }
+
     /** A video did not play: the grid is back (there is no video now), with the reason over it. */
     void showError(int code) {
         update();

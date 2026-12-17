@@ -28,6 +28,7 @@ final class Feed {
 
     static final long CACHE_MS = 15 * 60_000L;
     private static final String URL = "https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false";
+    private static final String SEARCH_URL = "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
     private static final int SDK = 30;
 
     /** The account's OAuth token for YouTube. */
@@ -83,14 +84,24 @@ final class Feed {
                 return cached.page;
             }
         }
-        FeedPage page = request(browseKey(browseId));
+        FeedPage page = request(URL, browseKey(browseId));
         writeCache(browseId, page);
         return page;
     }
 
     /** The page after [continuation]; not cached. */
     FeedPage more(String continuation) throws FeedError {
-        return request(continuationKey(continuation));
+        return request(URL, continuationKey(continuation));
+    }
+
+    /** The first page of results for [query]; not cached. */
+    FeedPage search(String query) throws FeedError {
+        return request(SEARCH_URL, new String[] {"query", query});
+    }
+
+    /** The page after [continuation] of a search. */
+    FeedPage moreSearch(String continuation) throws FeedError {
+        return request(SEARCH_URL, continuationKey(continuation));
     }
 
     /** The last first page of [browseId] whatever its age, or null. */
@@ -108,9 +119,9 @@ final class Feed {
     }
 
     /** Any unexpected failure (a runtime error from the connection, no memory for a huge reply) is a network error, never a crash. */
-    private FeedPage request(String[] key) throws FeedError {
+    private FeedPage request(String url, String[] key) throws FeedError {
         try {
-            return requestOnce(key);
+            return requestOnce(url, key);
         } catch (FeedError e) {
             throw e;
         } catch (Throwable t) {
@@ -118,13 +129,13 @@ final class Feed {
         }
     }
 
-    private FeedPage requestOnce(String[] key) throws FeedError {
+    private FeedPage requestOnce(String url, String[] key) throws FeedError {
         byte[] body = body(key);
         String token = tokens.token();
-        Response response = post(body, token);
+        Response response = post(url, body, token);
         if (response.code == 401 || response.code == 403) {
             tokens.invalidate(token);
-            response = post(body, tokens.token());
+            response = post(url, body, tokens.token());
             if (response.code == 401 || response.code == 403) {
                 throw new FeedError(EmbedContract.ERROR_NOT_SIGNED_IN);
             }
@@ -139,13 +150,13 @@ final class Feed {
         }
     }
 
-    private Response post(byte[] body, String token) throws FeedError {
+    private Response post(String url, byte[] body, String token) throws FeedError {
         Map<String, String> headers = new HashMap<>();
         headers.put("Content-Type", "application/json; charset=utf-8");
         headers.put("User-Agent", "com.google.android.youtube/" + clientVersion + " (Linux; U; Android 11) gzip");
         headers.put("Authorization", "Bearer " + token);
         try {
-            return transport.post(URL, body, headers);
+            return transport.post(url, body, headers);
         } catch (IOException e) {
             throw new FeedError(EmbedContract.ERROR_NETWORK, e);
         }

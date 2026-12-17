@@ -65,6 +65,8 @@ final class BrowsePane {
     private final Adapter adapter = new Adapter();
 
     private int tab;
+    /** The search shown instead of a tab's list, or null. */
+    private String searchQuery;
     private String continuation;
     private String playingId;
     private boolean opened;
@@ -209,8 +211,28 @@ final class BrowsePane {
         loadGeneration++;
     }
 
+    /** Shows the results of [query] instead of the tabs' lists; an empty query goes back to the selected tab. */
+    void search(String query) {
+        String q = query == null ? "" : query.trim();
+        opened = true;
+        if (q.isEmpty()) {
+            if (searchQuery != null) {
+                selectTab(tab);
+            }
+            return;
+        }
+        searchQuery = q;
+        styleTabs();
+        adapter.set(new ArrayList<>());
+        continuation = null;
+        list.setSelection(0);
+        message.setVisibility(View.GONE);
+        load(true);
+    }
+
     private void selectTab(int index) {
         opened = true;
+        searchQuery = null;
         tab = index;
         styleTabs();
         FeedPage cached = feed.cached(TABS[index]);
@@ -224,11 +246,12 @@ final class BrowsePane {
     private void load(boolean force) {
         final int gen = ++loadGeneration;
         final String browseId = TABS[tab];
+        final String query = searchQuery;
         loading = true;
         spinner.setVisibility(View.VISIBLE);
         loader.execute(() -> {
             try {
-                FeedPage page = feed.load(browseId, force);
+                FeedPage page = query != null ? feed.search(query) : feed.load(browseId, force);
                 main.post(() -> {
                     if (gen != loadGeneration) {
                         return;
@@ -241,7 +264,8 @@ final class BrowsePane {
                     }
                 });
             } catch (FeedError e) {
-                Log.i(Embed.TAG, "list " + browseId + " failed code=" + e.code);
+                Log.i(Embed.TAG, "list " + browseId + " failed code=" + e.code
+                    + (e.getCause() == null ? "" : " cause=" + e.getCause().getClass().getSimpleName()));
                 main.post(() -> {
                     if (gen == loadGeneration) {
                         loaded();
@@ -267,11 +291,12 @@ final class BrowsePane {
         }
         final int gen = ++loadGeneration;
         final String token = continuation;
+        final boolean searching = searchQuery != null;
         loading = true;
         spinner.setVisibility(View.VISIBLE);
         loader.execute(() -> {
             try {
-                FeedPage page = feed.more(token);
+                FeedPage page = searching ? feed.moreSearch(token) : feed.more(token);
                 main.post(() -> {
                     if (gen == loadGeneration) {
                         loaded();
@@ -324,7 +349,7 @@ final class BrowsePane {
 
     private void styleTabs() {
         for (int i = 0; i < tabViews.length; i++) {
-            boolean selected = i == tab;
+            boolean selected = searchQuery == null && i == tab;
             TextView t = tabViews[i];
             t.setTextColor(selected ? theme.text : theme.secondary);
             t.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
