@@ -45,6 +45,7 @@ public final class YouTubeEmbedService extends Service {
     private final VideoRoute route = new VideoRoute();
 
     private Playback playback;
+    private MediaKeys keys;
     private Feed feed;
     private ThumbLoader thumbs;
     /** One thread for both surfaces' lists, so they never write the list cache at once. */
@@ -115,9 +116,11 @@ public final class YouTubeEmbedService extends Service {
         public void pause() {
             if (CallerGate.allowed(YouTubeEmbedService.this)) {
                 post(() -> {
+                    route.hostPaused(true);
                     if (playback != null) {
                         playback.pause();
                     }
+                    syncKeys();
                 });
             }
         }
@@ -199,6 +202,7 @@ public final class YouTubeEmbedService extends Service {
             cardHost = host;
         }
         route.attached(surface);
+        route.hostPaused(false);
         applyRoute();
         Log.i(Embed.TAG, "attached surface=" + surface + " " + width + "x" + height);
         Bundle out = new Bundle();
@@ -207,6 +211,9 @@ public final class YouTubeEmbedService extends Service {
     }
 
     private void doRelayout(int surface, int width, int height, Bundle config) {
+        // JaecooApp lays a surface out again when it comes back on screen.
+        route.hostPaused(false);
+        syncKeys();
         if (surface == EmbedContract.SURFACE_PANEL) {
             if (panelHost != null) {
                 panelHost.relayout(width, height);
@@ -294,6 +301,13 @@ public final class YouTubeEmbedService extends Service {
         }
         if (panel != null) {
             panel.update();
+        }
+        syncKeys();
+    }
+
+    private void syncKeys() {
+        if (keys != null) {
+            keys.update(route.mediaKeys());
         }
     }
 
@@ -434,6 +448,9 @@ public final class YouTubeEmbedService extends Service {
             @Override
             public void onState(int state, String videoId, String title) {
                 route.playing(videoId != null);
+                if (state == EmbedContract.STATE_PLAYING) {
+                    route.hostPaused(false);
+                }
                 applyRoute();
                 IYouTubeEmbedCallback cb = callback;
                 if (cb != null) {
@@ -473,6 +490,7 @@ public final class YouTubeEmbedService extends Service {
                 }
             }
         });
+        keys = MediaKeys.create(this, playback);
     }
 
     private void setCallback(IYouTubeEmbedCallback cb) {
@@ -507,6 +525,11 @@ public final class YouTubeEmbedService extends Service {
             doDetach(EmbedContract.SURFACE_CARD);
             route.panelOpen(false);
             route.audioOnly(false);
+            route.hostPaused(false);
+            if (keys != null) {
+                keys.release();
+                keys = null;
+            }
             if (playback != null) {
                 playback.release();
                 playback = null;

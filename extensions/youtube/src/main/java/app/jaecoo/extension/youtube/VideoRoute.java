@@ -12,6 +12,7 @@ final class VideoRoute {
     private boolean hasVideo;
     private boolean audioOnly;
     private boolean browsing;
+    private boolean hostPaused;
 
     void attached(int surface) {
         set(surface, true);
@@ -42,6 +43,16 @@ final class VideoRoute {
 
     void audioOnly(boolean enabled) {
         audioOnly = enabled;
+    }
+
+    /** JaecooApp paused the video (it left the screen); false once it shows YouTube or plays again. */
+    void hostPaused(boolean paused) {
+        hostPaused = paused;
+    }
+
+    /** The steering wheel may drive the video: it is loaded, on a screen or playing in the background. */
+    boolean mediaKeys() {
+        return hasVideo && !shouldPause() && (!hostPaused || audioOnly);
     }
 
     boolean isPanelOpen() {

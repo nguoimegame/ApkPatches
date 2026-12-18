@@ -141,4 +141,28 @@ public class VideoRouteTest {
         route.panelOpen(false);
         assertFalse(route.cardShowsList());
     }
+
+    @Test
+    public void mediaKeysWorkOnlyWithAVideoOnAScreenOrPlayingInTheBackground() {
+        VideoRoute route = new VideoRoute();
+        assertFalse(route.mediaKeys());
+        route = playingInCard();
+        assertTrue(route.mediaKeys());
+        route.detached(SURFACE_CARD);
+        assertFalse(route.mediaKeys());
+        route.audioOnly(true);
+        assertTrue(route.mediaKeys());
+    }
+
+    @Test
+    public void mediaKeysStayOffAfterTheHostPausesUntilItShowsYouTubeAgain() {
+        VideoRoute route = playingInCard();
+        route.hostPaused(true);
+        assertFalse(route.mediaKeys());
+        route.hostPaused(false);
+        assertTrue(route.mediaKeys());
+        route.hostPaused(true);
+        route.audioOnly(true);
+        assertTrue(route.mediaKeys());
+    }
 }
