@@ -28,4 +28,10 @@ oneway interface IYouTubeEmbedCallback {
 
     // Since apiVersion 4: the card or panel's split button: JaecooApp opens Maps + YouTube split screen.
     void onSplitRequested();
+
+    // Since apiVersion 7: the "search" host button in a list header was tapped: JaecooApp shows or hides its search field.
+    void onSearchRequested();
+
+    // Since apiVersion 7: a list was replaced by the player: JaecooApp hides its search field.
+    void onSearchDismissed();
 }

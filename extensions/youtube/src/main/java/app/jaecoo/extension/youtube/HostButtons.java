@@ -17,8 +17,10 @@ final class HostButtons {
     static final String EXPAND = "expand";
     static final String COLLAPSE = "collapse";
     static final String CLOSE = "close";
+    /** Over lists only: a video player never shows it ({@link #forPlayer}). */
+    static final String SEARCH = "search";
 
-    private static final List<String> KNOWN = Arrays.asList(SPLIT, EXPAND, COLLAPSE, CLOSE);
+    private static final List<String> KNOWN = Arrays.asList(SPLIT, EXPAND, COLLAPSE, CLOSE, SEARCH);
 
     /** The card's buttons for a host that sends no list. */
     static List<String> legacyCard(boolean panelOpen) {
@@ -36,6 +38,8 @@ final class HostButtons {
         void onCollapse();
 
         void onClose();
+
+        void onSearch();
     }
 
     private HostButtons() {}
@@ -65,6 +69,13 @@ final class HostButtons {
         return Collections.unmodifiableList(out);
     }
 
+    /** The buttons that go over a video: all but search, which belongs to lists. */
+    static List<String> forPlayer(List<String> ids) {
+        List<String> out = new ArrayList<>(ids);
+        out.remove(SEARCH);
+        return out;
+    }
+
     static Glyph.Kind glyph(String id) {
         switch (id) {
             case SPLIT:
@@ -73,6 +84,8 @@ final class HostButtons {
                 return Glyph.Kind.EXPAND;
             case COLLAPSE:
                 return Glyph.Kind.COLLAPSE;
+            case SEARCH:
+                return Glyph.Kind.SEARCH;
             default:
                 return Glyph.Kind.CLOSE;
         }
@@ -86,6 +99,8 @@ final class HostButtons {
                 return theme.t("Mở rộng", "Expand");
             case COLLAPSE:
                 return theme.t("Thu nhỏ", "Collapse");
+            case SEARCH:
+                return theme.t("Tìm kiếm", "Search");
             default:
                 return theme.t("Đóng", "Close");
         }
@@ -101,6 +116,9 @@ final class HostButtons {
                 break;
             case COLLAPSE:
                 actions.onCollapse();
+                break;
+            case SEARCH:
+                actions.onSearch();
                 break;
             default:
                 actions.onClose();

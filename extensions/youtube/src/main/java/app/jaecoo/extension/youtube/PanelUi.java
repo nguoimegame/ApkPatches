@@ -35,6 +35,9 @@ final class PanelUi {
         void onPlay(List<String> ids, int index);
 
         void onSignIn();
+
+        /** The player took the grid's place: the host's search field goes away. */
+        void onSearchDismissed();
     }
 
     private static final long TICK_MS = 500;
@@ -62,6 +65,7 @@ final class PanelUi {
     private final ImageView previous;
     private final ImageView next;
     private boolean browsing;
+    private boolean listShown;
     private boolean dragging;
     private boolean ticking;
     private long lastTouch;
@@ -232,9 +236,11 @@ final class PanelUi {
         List<String> ids = theme.panelButtons != null ? theme.panelButtons : HostButtons.LEGACY_PANEL;
         topButtons.removeAllViews();
         browseButtons.removeAllViews();
-        for (String id : ids) {
+        for (String id : HostButtons.forPlayer(ids)) {
             topButtons.addView(roundButton(context, theme, HostButtons.glyph(id), HostButtons.label(theme, id),
                 v -> HostButtons.press(actions, id)));
+        }
+        for (String id : ids) {
             browseButtons.addView(roundButton(context, theme, HostButtons.glyph(id), HostButtons.label(theme, id),
                 v -> HostButtons.press(actions, id)));
         }
@@ -288,6 +294,10 @@ final class PanelUi {
         boolean playing = playback.state() == EmbedContract.STATE_PLAYING;
         browsing = browsing && has;
         boolean grid = !has || browsing;
+        if (listShown && !grid) {
+            actions.onSearchDismissed();
+        }
+        listShown = grid;
         boolean shown = !grid && PanelControls.visible(has, playing, dragging, SystemClock.uptimeMillis(), lastTouch);
         if (grid) {
             browse.open();

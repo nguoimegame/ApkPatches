@@ -19,6 +19,13 @@ public class HostButtonsTest {
     }
 
     @Test
+    public void searchGoesOverListsOnly() {
+        assertEquals(Arrays.asList("search", "collapse"),
+            HostButtons.clean(Arrays.asList("search", "collapse")));
+        assertEquals(Arrays.asList("collapse"), HostButtons.forPlayer(Arrays.asList("search", "collapse")));
+    }
+
+    @Test
     public void aHostWithoutAListGetsTheV4CardButtons() {
         assertEquals(Arrays.asList("split", "expand"), HostButtons.legacyCard(false));
         assertEquals(Arrays.asList("split", "collapse"), HostButtons.legacyCard(true));

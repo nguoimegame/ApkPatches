@@ -40,6 +40,8 @@ final class CardUi {
 
         void onSignIn();
 
+        /** The player took the list's place: the host's search field goes away. */
+        void onSearchDismissed();
     }
 
     private static final long TICK_MS = 500;
@@ -224,6 +226,7 @@ final class CardUi {
 
     void showPlayer() {
         if (playerPane.getVisibility() != View.VISIBLE) {
+            actions.onSearchDismissed();
             lastTouch = SystemClock.uptimeMillis();
         }
         listPane.setVisibility(View.GONE);
@@ -255,12 +258,16 @@ final class CardUi {
         List<String> ids = theme.cardButtons != null ? theme.cardButtons : HostButtons.legacyCard(panelOpen);
         headerButtons.removeAllViews();
         playerButtons.removeAllViews();
+        List<String> overVideo = HostButtons.forPlayer(ids);
         for (String id : ids) {
             ImageView header = theme.icon(context, HostButtons.glyph(id), theme.text, 0, 32, HostButtons.label(theme, id));
             header.setOnClickListener(v -> HostButtons.press(actions, id));
             LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
             headerLp.setMarginStart(theme.dp(4));
             headerButtons.addView(header, headerLp);
+            if (!overVideo.contains(id)) {
+                continue;
+            }
 
             ImageView player = theme.icon(context, HostButtons.glyph(id), Color.WHITE, 0x80000000, 34,
                 HostButtons.label(theme, id));
