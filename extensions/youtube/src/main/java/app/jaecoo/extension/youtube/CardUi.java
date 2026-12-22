@@ -42,6 +42,9 @@ final class CardUi {
 
         /** The player took the list's place: the host's search field goes away. */
         void onSearchDismissed();
+
+        /** A search suggestion was tapped. */
+        void onSuggestionPick(String query);
     }
 
     private static final long TICK_MS = 500;
@@ -88,7 +91,7 @@ final class CardUi {
         }
     };
 
-    CardUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, Playback playback,
+    CardUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, ExecutorService suggester, Playback playback,
            Actions actions) {
         this.context = context;
         this.theme = theme;
@@ -105,7 +108,7 @@ final class CardUi {
         listPane.setOrientation(LinearLayout.VERTICAL);
         // The list keeps off the card's edge; the playing video fills it to the round corners.
         listPane.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), 0);
-        browse = new BrowsePane(context, theme, feed, thumbs, loader, false, new BrowsePane.Listener() {
+        browse = new BrowsePane(context, theme, feed, thumbs, loader, suggester, false, new BrowsePane.Listener() {
             @Override
             public void onPlay(List<String> ids, int index) {
                 actions.onPlay(ids, index);
@@ -114,6 +117,11 @@ final class CardUi {
             @Override
             public void onSignIn() {
                 actions.onSignIn();
+            }
+
+            @Override
+            public void onSuggestionPick(String query) {
+                actions.onSuggestionPick(query);
             }
 
             @Override
@@ -226,6 +234,7 @@ final class CardUi {
 
     void showPlayer() {
         if (playerPane.getVisibility() != View.VISIBLE) {
+            browse.suggest(null);
             actions.onSearchDismissed();
             lastTouch = SystemClock.uptimeMillis();
         }
@@ -284,6 +293,11 @@ final class CardUi {
     /** The host's search field: the list shows the results of [query] (an empty one goes back to the tabs). */
     void search(String query) {
         browse.search(query);
+    }
+
+    /** What the host's focused search field holds (null: no focus): suggestions go over the list. */
+    void suggest(String query) {
+        browse.suggest(query);
     }
 
     /** A playback error: a short message over the list. */

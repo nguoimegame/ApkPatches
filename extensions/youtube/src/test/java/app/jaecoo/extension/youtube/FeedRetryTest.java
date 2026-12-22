@@ -23,6 +23,7 @@ public class FeedRetryTest {
     public TemporaryFolder tmp = new TemporaryFolder();
 
     private final Deque<Object> replies = new ArrayDeque<>();
+    private final List<String> urls = new ArrayList<>();
     private final List<String> authHeaders = new ArrayList<>();
     private final List<String> invalidated = new ArrayList<>();
     private int tokenNumber;
@@ -44,6 +45,7 @@ public class FeedRetryTest {
     };
 
     private final Feed.Transport transport = (url, body, headers) -> {
+        urls.add(url);
         authHeaders.add(headers.get("Authorization"));
         Object next = replies.poll();
         if (next instanceof IOException) {
@@ -188,5 +190,68 @@ public class FeedRetryTest {
             assertEquals(EmbedContract.ERROR_NOT_SIGNED_IN, e.code);
         }
         assertTrue(authHeaders.isEmpty());
+    }
+
+    private static Feed.Response history(String... terms) {
+        return new Feed.Response(200, SuggestParserTest.reply(terms));
+    }
+
+    @Test
+    public void searchHistoryIsReadWithTheAccountsToken() throws Exception {
+        replies.add(history("mới", "cũ"));
+        Feed feed = feed();
+        assertTrue(feed.lastSearchHistory().isEmpty());
+        assertEquals(java.util.Arrays.asList("mới", "cũ"), feed.searchHistory());
+        assertEquals(java.util.Arrays.asList("mới", "cũ"), feed.lastSearchHistory());
+        assertEquals(java.util.Arrays.asList("Bearer tok1"), authHeaders);
+        assertTrue(invalidated.isEmpty());
+    }
+
+    @Test
+    public void anEmptySearchHistoryIsAskedForOnceMoreWithANewToken() throws Exception {
+        replies.add(history());
+        replies.add(history("a"));
+        assertEquals(java.util.Arrays.asList("a"), feed().searchHistory());
+        assertEquals(java.util.Arrays.asList("tok1"), invalidated);
+
+        replies.add(history());
+        replies.add(history());
+        assertTrue(feed().searchHistory().isEmpty());
+        assertTrue(replies.isEmpty());
+    }
+
+    @Test
+    public void typedTextIsAskedForEncodedAndOnlyOnce() throws Exception {
+        replies.add(history());
+        assertTrue(feed().suggestions("nhạc & rock").isEmpty());
+        assertEquals(1, urls.size());
+        assertTrue(urls.get(0), urls.get(0).contains("&q=nh%E1%BA%A1c+%26+rock&hl=vi"));
+        assertTrue(invalidated.isEmpty());
+    }
+
+    @Test
+    public void theLastHistoryIsSearchedWithoutTheServer() throws Exception {
+        replies.add(history("Nhạc trẻ", "tin tức", "karaoke nhạc vàng"));
+        Feed feed = feed();
+        feed.searchHistory();
+        assertEquals(java.util.Arrays.asList("Nhạc trẻ", "karaoke nhạc vàng"), feed.historyMatching("nhạc"));
+        assertTrue(feed.historyMatching("xyz").isEmpty());
+    }
+
+    @Test
+    public void aFailedSearchHistoryKeepsTheLastOne() throws Exception {
+        Feed feed = feed();
+        replies.add(history("a"));
+        feed.searchHistory();
+        for (Object bad : new Object[] {new IOException("down"), new Feed.Response(500, ""), new OutOfMemoryError()}) {
+            replies.add(bad);
+            try {
+                feed.searchHistory();
+                fail();
+            } catch (FeedError e) {
+                assertEquals(EmbedContract.ERROR_NETWORK, e.code);
+            }
+        }
+        assertEquals(java.util.Arrays.asList("a"), feed.lastSearchHistory());
     }
 }

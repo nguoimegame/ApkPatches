@@ -34,4 +34,8 @@ oneway interface IYouTubeEmbedCallback {
 
     // Since apiVersion 7: a list was replaced by the player: JaecooApp hides its search field.
     void onSearchDismissed();
+
+    // Since apiVersion 8: a search suggestion was tapped and YouTube is already searching for it: JaecooApp
+    // puts it in its search field and hides the keyboard.
+    void onSearchPicked(String query);
 }

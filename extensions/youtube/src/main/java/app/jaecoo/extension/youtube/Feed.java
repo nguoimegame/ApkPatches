@@ -6,10 +6,13 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -29,6 +32,10 @@ final class Feed {
     static final long CACHE_MS = 15 * 60_000L;
     private static final String URL = "https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false";
     private static final String SEARCH_URL = "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
+    /** What YouTube's own search box asks; for an empty query and an account it answers the search history. */
+    private static final String SUGGEST_URL = "https://suggestqueries.google.com/complete/search?ds=yt&oe=UTF-8&xssi=t"
+        + "&client=youtube-android-pb&q=";
+    private static final int MAX_SUGGESTIONS = 20;
     private static final int SDK = 30;
 
     /** The account's OAuth token for YouTube. */
@@ -44,16 +51,25 @@ final class Feed {
     }
 
     interface Transport {
-        Response post(String url, byte[] body, Map<String, String> headers) throws IOException;
+        /** POSTs [body], or GETs when it is null. */
+        Response send(String url, byte[] body, Map<String, String> headers) throws IOException;
     }
 
     static final class Response {
         final int code;
-        final String body;
+        final byte[] bytes;
+
+        Response(int code, byte[] bytes) {
+            this.code = code;
+            this.bytes = bytes;
+        }
 
         Response(int code, String body) {
-            this.code = code;
-            this.body = body;
+            this(code, body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        String text() {
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 
@@ -64,6 +80,8 @@ final class Feed {
     private final TokenSource tokens;
     private final Transport transport;
     private final Clock clock;
+    /** The last search history read, in memory only. */
+    private volatile List<String> lastHistory = Collections.emptyList();
 
     Feed(File cacheDir, String clientVersion, String hl, String gl, TokenSource tokens, Transport transport,
          Clock clock) {
@@ -104,6 +122,78 @@ final class Feed {
         return request(SEARCH_URL, continuationKey(continuation));
     }
 
+    /**
+     * The account's latest search terms, newest first; empty when there are none (or YouTube's search history is
+     * paused). The suggest server answers an expired token with an empty list and not with 401, so an empty list is
+     * asked for once more with a new token.
+     */
+    List<String> searchHistory() throws FeedError {
+        try {
+            String token = tokens.token();
+            List<String> terms = suggestOnce("", token);
+            if (terms.isEmpty()) {
+                tokens.invalidate(token);
+                terms = suggestOnce("", tokens.token());
+            }
+            lastHistory = terms;
+            return terms;
+        } catch (FeedError e) {
+            if (e.code == EmbedContract.ERROR_NOT_SIGNED_IN) {
+                lastHistory = Collections.emptyList();
+            }
+            throw e;
+        } catch (Throwable t) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK, t);
+        }
+    }
+
+    /** The history read last, to show at once while a new one loads. */
+    List<String> lastSearchHistory() {
+        return lastHistory;
+    }
+
+    /** What YouTube offers for the typed [query]: matching searches of the account first, then popular ones. */
+    List<String> suggestions(String query) throws FeedError {
+        try {
+            return suggestOnce(query, tokens.token());
+        } catch (FeedError e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK, t);
+        }
+    }
+
+    /** The terms of the last read history that contain [query], for when the server cannot be asked. */
+    List<String> historyMatching(String query) {
+        String q = query.toLowerCase(Locale.ROOT);
+        List<String> out = new ArrayList<>();
+        for (String term : lastHistory) {
+            if (term.toLowerCase(Locale.ROOT).contains(q)) {
+                out.add(term);
+            }
+        }
+        return out;
+    }
+
+    private List<String> suggestOnce(String query, String token) throws FeedError {
+        Response response = send(SUGGEST_URL + encode(query) + "&hl=" + hl + "&gl=" + gl, null, token);
+        if (response.code == 401 || response.code == 403) {
+            return Collections.emptyList();
+        }
+        if (response.code != 200) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK);
+        }
+        return SuggestParser.parse(response.bytes, MAX_SUGGESTIONS);
+    }
+
+    private static String encode(String query) throws FeedError {
+        try {
+            return URLEncoder.encode(query, "UTF-8");
+        } catch (IOException e) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK, e);
+        }
+    }
+
     /** The last first page of [browseId] whatever its age, or null. */
     FeedPage cached(String browseId) {
         Cached cached = readCache(browseId);
@@ -132,10 +222,10 @@ final class Feed {
     private FeedPage requestOnce(String url, String[] key) throws FeedError {
         byte[] body = body(key);
         String token = tokens.token();
-        Response response = post(url, body, token);
+        Response response = send(url, body, token);
         if (response.code == 401 || response.code == 403) {
             tokens.invalidate(token);
-            response = post(url, body, tokens.token());
+            response = send(url, body, tokens.token());
             if (response.code == 401 || response.code == 403) {
                 throw new FeedError(EmbedContract.ERROR_NOT_SIGNED_IN);
             }
@@ -144,19 +234,21 @@ final class Feed {
             throw new FeedError(EmbedContract.ERROR_NETWORK);
         }
         try {
-            return FeedParser.parse(new JSONObject(response.body));
+            return FeedParser.parse(new JSONObject(response.text()));
         } catch (JSONException e) {
             throw new FeedError(EmbedContract.ERROR_NETWORK, e);
         }
     }
 
-    private Response post(String url, byte[] body, String token) throws FeedError {
+    private Response send(String url, byte[] body, String token) throws FeedError {
         Map<String, String> headers = new HashMap<>();
-        headers.put("Content-Type", "application/json; charset=utf-8");
+        if (body != null) {
+            headers.put("Content-Type", "application/json; charset=utf-8");
+        }
         headers.put("User-Agent", "com.google.android.youtube/" + clientVersion + " (Linux; U; Android 11) gzip");
         headers.put("Authorization", "Bearer " + token);
         try {
-            return transport.post(url, body, headers);
+            return transport.send(url, body, headers);
         } catch (IOException e) {
             throw new FeedError(EmbedContract.ERROR_NETWORK, e);
         }

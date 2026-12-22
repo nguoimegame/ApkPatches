@@ -20,6 +20,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 
@@ -37,12 +38,17 @@ final class BrowsePane {
         void onSignIn();
 
         void onLongPress();
+
+        /** A search suggestion was tapped. */
+        void onSuggestionPick(String query);
     }
 
     private static final String[] TABS = {Feed.HOME, Feed.SUBSCRIPTIONS};
     private static final int LOAD_MORE_BEFORE_END = 4;
     private static final float GRID_CELL_DP = 220;
     private static final long MESSAGE_MS = 3000;
+    /** Ask for suggestions once typing rests this long. */
+    private static final long TYPING_PAUSE_MS = 150;
     /** A message with a failure code stays long enough to write the code down. */
     private static final long DETAIL_MESSAGE_MS = 10_000;
 
@@ -50,6 +56,7 @@ final class BrowsePane {
     private final Feed feed;
     private final ThumbLoader thumbs;
     private final ExecutorService loader;
+    private final ExecutorService suggester;
     private final boolean grid;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -62,6 +69,7 @@ final class BrowsePane {
     private final GridView list;
     private final ProgressBar spinner;
     private final TextView message;
+    private final SuggestDropdown dropdown;
     private final Adapter adapter = new Adapter();
 
     private int tab;
@@ -72,14 +80,20 @@ final class BrowsePane {
     private boolean opened;
     private boolean loading;
     private int loadGeneration;
+    /** What the host's focused search field holds; null while it has no focus. */
+    private String suggestQuery;
+    private List<String> suggested = Collections.emptyList();
+    /** Also read by the suggester, to skip answers nobody waits for. */
+    private volatile int suggestGeneration;
 
-    BrowsePane(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, boolean grid,
-               Listener listener) {
+    BrowsePane(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, ExecutorService suggester,
+               boolean grid, Listener listener) {
         this.context = context;
         this.theme = theme;
         this.feed = feed;
         this.thumbs = thumbs;
         this.loader = loader;
+        this.suggester = suggester;
         this.grid = grid;
         this.listener = listener;
 
@@ -100,7 +114,10 @@ final class BrowsePane {
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setPadding(theme.dp(12), theme.dp(grid ? 8 : 5), theme.dp(12), theme.dp(grid ? 8 : 5));
-            t.setOnClickListener(v -> selectTab(index));
+            t.setOnClickListener(v -> {
+                suggest(null);
+                selectTab(index);
+            });
             t.setOnLongClickListener(longPress);
             tabViews[i] = t;
             LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(-2, -2);
@@ -155,6 +172,8 @@ final class BrowsePane {
         message.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
         message.setVisibility(View.GONE);
         frame.addView(message, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        dropdown = new SuggestDropdown(context, grid, listener::onSuggestionPick);
+        frame.addView(dropdown.view(), new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1f));
         styleTabs();
     }
@@ -204,11 +223,69 @@ final class BrowsePane {
         ((Glyph) refresh.getDrawable()).setColor(theme.secondary);
         styleTabs();
         adapter.notifyDataSetChanged();
+        if (dropdown.isShown()) {
+            showSuggestions(suggested);
+        }
     }
 
     /** Drops whatever is still loading; the loader thread belongs to the service. */
     void release() {
         loadGeneration++;
+        suggestGeneration++;
+    }
+
+    /**
+     * Drops what YouTube offers for the typed [query] down over the list: the account's search history while it is
+     * empty. null takes it away. What is on screen stays until the answer for the new text arrives; without any
+     * (or network, or account) nothing shows.
+     */
+    void suggest(String query) {
+        if (TextUtils.equals(query, suggestQuery)) {
+            return;
+        }
+        suggestQuery = query;
+        final int gen = ++suggestGeneration;
+        if (query == null) {
+            dropdown.hide();
+            suggested = Collections.emptyList();
+            return;
+        }
+        if (query.isEmpty()) {
+            showSuggestions(feed.lastSearchHistory());
+        }
+        main.postDelayed(() -> {
+            if (gen == suggestGeneration) {
+                loadSuggestions(query, gen);
+            }
+        }, query.isEmpty() ? 0 : TYPING_PAUSE_MS);
+    }
+
+    private void loadSuggestions(String query, int gen) {
+        suggester.execute(() -> {
+            if (gen != suggestGeneration) {
+                return;
+            }
+            List<String> terms;
+            try {
+                terms = query.isEmpty() ? feed.searchHistory() : feed.suggestions(query);
+            } catch (Throwable t) {
+                // The list underneath reports sign-in and network errors; never kill the thread.
+                Log.i(Embed.TAG, "suggestions failed: "
+                    + (t instanceof FeedError ? "code=" + ((FeedError) t).code : t.getClass().getSimpleName()));
+                terms = feed.historyMatching(query);
+            }
+            final List<String> found = terms;
+            main.post(() -> {
+                if (gen == suggestGeneration) {
+                    showSuggestions(found);
+                }
+            });
+        });
+    }
+
+    private void showSuggestions(List<String> terms) {
+        suggested = terms;
+        dropdown.show(theme, terms, feed.lastSearchHistory());
     }
 
     /** Shows the results of [query] instead of the tabs' lists; an empty query goes back to the selected tab. */
@@ -221,6 +298,7 @@ final class BrowsePane {
             }
             return;
         }
+        suggest(null);
         searchQuery = q;
         styleTabs();
         adapter.set(new ArrayList<>());

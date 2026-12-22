@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /** {@link Feed.Transport} over HttpURLConnection, with a size cap so a huge reply cannot fill memory. */
@@ -17,20 +16,22 @@ final class HttpTransport implements Feed.Transport {
     private static final int MAX_BYTES = 8 * 1024 * 1024;
 
     @Override
-    public Feed.Response post(String url, byte[] body, Map<String, String> headers) throws IOException {
+    public Feed.Response send(String url, byte[] body, Map<String, String> headers) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
             c.setConnectTimeout(CONNECT_MS);
             c.setReadTimeout(READ_MS);
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
+            c.setRequestMethod(body == null ? "GET" : "POST");
             c.setInstanceFollowRedirects(false);
             for (Map.Entry<String, String> h : headers.entrySet()) {
                 c.setRequestProperty(h.getKey(), h.getValue());
             }
-            c.setFixedLengthStreamingMode(body.length);
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(body);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
             }
             int code = c.getResponseCode();
             if (code != 200) {
@@ -46,7 +47,7 @@ final class HttpTransport implements Feed.Transport {
                     }
                     buffer.write(chunk, 0, n);
                 }
-                return new Feed.Response(code, new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+                return new Feed.Response(code, buffer.toByteArray());
             }
         } finally {
             c.disconnect();

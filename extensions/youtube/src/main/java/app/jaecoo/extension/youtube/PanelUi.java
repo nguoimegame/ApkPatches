@@ -38,6 +38,9 @@ final class PanelUi {
 
         /** The player took the grid's place: the host's search field goes away. */
         void onSearchDismissed();
+
+        /** A search suggestion was tapped. */
+        void onSuggestionPick(String query);
     }
 
     private static final long TICK_MS = 500;
@@ -83,7 +86,7 @@ final class PanelUi {
         }
     };
 
-    PanelUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, Playback playback,
+    PanelUi(Context context, UiTheme theme, Feed feed, ThumbLoader thumbs, ExecutorService loader, ExecutorService suggester, Playback playback,
             Actions actions) {
         this.context = context;
         this.actions = actions;
@@ -176,7 +179,7 @@ final class PanelUi {
         root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
         UiTheme dark = theme.onBlack();
-        browse = new BrowsePane(context, dark, feed, thumbs, loader, true, new BrowsePane.Listener() {
+        browse = new BrowsePane(context, dark, feed, thumbs, loader, suggester, true, new BrowsePane.Listener() {
             @Override
             public void onPlay(List<String> ids, int index) {
                 browsing = false;
@@ -188,6 +191,11 @@ final class PanelUi {
             @Override
             public void onSignIn() {
                 actions.onSignIn();
+            }
+
+            @Override
+            public void onSuggestionPick(String query) {
+                actions.onSuggestionPick(query);
             }
 
             @Override
@@ -277,6 +285,11 @@ final class PanelUi {
         update();
     }
 
+    /** What the host's focused search field holds (null: no focus): suggestions go over the grid. */
+    void suggest(String query) {
+        browse.suggest(query);
+    }
+
     /** A video did not play: the grid is back (there is no video now), with the reason over it. */
     void showError(int code) {
         update();
@@ -295,6 +308,7 @@ final class PanelUi {
         browsing = browsing && has;
         boolean grid = !has || browsing;
         if (listShown && !grid) {
+            browse.suggest(null);
             actions.onSearchDismissed();
         }
         listShown = grid;

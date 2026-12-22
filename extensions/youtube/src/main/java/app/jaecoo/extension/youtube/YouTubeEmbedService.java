@@ -50,6 +50,8 @@ public final class YouTubeEmbedService extends Service {
     private ThumbLoader thumbs;
     /** One thread for both surfaces' lists, so they never write the list cache at once. */
     private ExecutorService loader;
+    /** Search suggestions follow the typing: they must not wait for a list to load. */
+    private ExecutorService suggester;
     private IYouTubeEmbedCallback callback;
     private IBinder.DeathRecipient death;
 
@@ -143,6 +145,13 @@ public final class YouTubeEmbedService extends Service {
         }
 
         @Override
+        public void showSearchSuggestions(String query) {
+            if (CallerGate.allowed(YouTubeEmbedService.this)) {
+                post(() -> doSuggest(query));
+            }
+        }
+
+        @Override
         public void togglePlayPause() {
             if (CallerGate.allowed(YouTubeEmbedService.this)) {
                 post(() -> {
@@ -191,12 +200,12 @@ public final class YouTubeEmbedService extends Service {
         UiTheme theme = UiTheme.from(config, ui.getResources().getDisplayMetrics().density);
         SurfaceControlViewHost host = new SurfaceControlViewHost(ui, display, hostToken);
         if (surface == EmbedContract.SURFACE_PANEL) {
-            panel = new PanelUi(ui, theme, feed, thumbs, loader, playback, panelActions());
+            panel = new PanelUi(ui, theme, feed, thumbs, loader, suggester, playback, panelActions());
             host.setView(panel.root(), width, height);
             panelHost = host;
             panel.setTicking(true);
         } else {
-            card = new CardUi(ui, theme, feed, thumbs, loader, playback, cardActions());
+            card = new CardUi(ui, theme, feed, thumbs, loader, suggester, playback, cardActions());
             card.setPanelOpen(route.isPanelOpen());
             host.setView(card.root(), width, height);
             cardHost = host;
@@ -229,11 +238,12 @@ public final class YouTubeEmbedService extends Service {
         }
     }
 
+    private static String cut(String query) {
+        return query.length() > MAX_QUERY ? query.substring(0, MAX_QUERY) : query;
+    }
+
     private void doSearch(String query) {
-        String q = query == null ? "" : query.trim();
-        if (q.length() > MAX_QUERY) {
-            q = q.substring(0, MAX_QUERY);
-        }
+        String q = query == null ? "" : cut(query.trim());
         if (panel != null) {
             panel.search(q);
         }
@@ -245,6 +255,23 @@ public final class YouTubeEmbedService extends Service {
             route.browse(true);
             applyRoute();
         }
+    }
+
+    /** On the surface the search field sits over: the open panel, else the card. */
+    private void doSuggest(String query) {
+        String q = query == null ? null : cut(query.trim());
+        boolean onPanel = panel != null && route.isPanelOpen();
+        if (panel != null) {
+            panel.suggest(onPanel ? q : null);
+        }
+        if (card != null) {
+            card.suggest(onPanel ? null : q);
+        }
+    }
+
+    private void pickSuggestion(String query) {
+        doSearch(query);
+        tellHost(cb -> cb.onSearchPicked(query));
     }
 
     private void doDetach(int surface) {
@@ -363,6 +390,11 @@ public final class YouTubeEmbedService extends Service {
             }
 
             @Override
+            public void onSuggestionPick(String query) {
+                pickSuggestion(query);
+            }
+
+            @Override
             public void onSearchDismissed() {
                 tellHost(IYouTubeEmbedCallback::onSearchDismissed);
             }
@@ -407,6 +439,11 @@ public final class YouTubeEmbedService extends Service {
             }
 
             @Override
+            public void onSuggestionPick(String query) {
+                pickSuggestion(query);
+            }
+
+            @Override
             public void onSearchDismissed() {
                 tellHost(IYouTubeEmbedCallback::onSearchDismissed);
             }
@@ -440,6 +477,7 @@ public final class YouTubeEmbedService extends Service {
         }
         thumbs = new ThumbLoader(THUMB_CACHE_BYTES);
         loader = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-feed"));
+        suggester = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-suggest"));
         Locale locale = Locale.getDefault();
         String country = locale.getCountry().isEmpty() ? "US" : locale.getCountry();
         feed = new Feed(getCacheDir(), versionName(), locale.getLanguage(), country, new Auth(this),
@@ -541,6 +579,10 @@ public final class YouTubeEmbedService extends Service {
             if (loader != null) {
                 loader.shutdownNow();
                 loader = null;
+            }
+            if (suggester != null) {
+                suggester.shutdownNow();
+                suggester = null;
             }
             feed = null;
             unlinkCallback();
