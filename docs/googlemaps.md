@@ -107,6 +107,13 @@ có mạng: chiếu Maps lên display phụ, bắt đầu dẫn đường, `uiau
 - Thử bản vá trên emulator với 26.47.01 và 26.49.00 (cả 6 bản vá áp được, card chạy); người dùng thử card trên xe ok.
 - Chi tiết: `../JaecooApp/docs/gmaps-embed-research.md`.
 
+**Góc nhìn mặc định** (`Google Maps car camera`, số bản vá 2): nút la bàn trên màn xe xoay vòng 3D → Hướng Bắc → xem toàn
+tuyến, và Maps nhớ kiểu cuối cùng trong `shared_prefs/settings_preference.xml` (`north_up_preferred`,
+`compass_overview_preferred`; cả hai tắt là 3D). Bản vá chèn `CarCamera.reset(this)` vào đầu `onCreate` của
+`GmmCarProjectionService` (khai báo ở lớp cha bị làm rối), nên mỗi lần service chiếu được tạo thì màn xe mở ở 3D. La bàn vẫn
+dùng được, nhưng lựa chọn chỉ giữ tới khi service bị huỷ. Từ JaecooApp 4.15.12, đóng khung bản đồ vẫn giữ service, nên mở lại
+khung không đặt lại góc nhìn. Maps trên màn điện thoại đọc chung hai khoá này.
+
 Làm cho app khác (cùng cách: tìm service chiếu Android Auto, bản vá cổng người gọi, host đóng vai Android Auto):
 xem mục 7 của `../JaecooApp/docs/gmaps-embed-research.md`. `ProjectionGate` dùng chung được, chỉ cần chèn
 `ProjectionGate.allowed()` vào hàm kiểm người gọi của app đó. Waze và Vietmap không có service chiếu Gearhead mà dùng

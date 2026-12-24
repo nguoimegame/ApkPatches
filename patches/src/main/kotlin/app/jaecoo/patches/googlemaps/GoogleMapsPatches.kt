@@ -258,6 +258,38 @@ val googleMapsProjectionCallerPatch = patch(
     }
 }
 
+/** Maps' full Android Auto screen, the service JaecooApp binds; its name is not obfuscated. */
+private const val CAR_PROJECTION_SERVICE = "Lcom/google/android/apps/gmm/car/GmmCarProjectionService;"
+
+/**
+ * The car screen's compass switches between 3D, north-up and route overview, and Maps remembers it
+ * across restarts, so one stray tap leaves the map flat. `CarCamera.reset` forgets the choice when
+ * the projection service is created, before Maps builds the car screen and reads it.
+ */
+@Suppress("unused")
+val googleMapsCarCameraPatch = patch(
+    name = "Google Maps car camera",
+    description = "Start Maps' car screen in 3D, in the driving direction, whatever the compass was left on.",
+    default = true,
+) {
+    compatibleWith(COMPATIBILITY_GOOGLE_MAPS)
+
+    extendWith("extensions/cluster.mpe")
+
+    execute {
+        // onCreate is declared in an obfuscated parent class.
+        val owner = generateSequence(classDefByOrNull(CAR_PROJECTION_SERVICE)) { it.superclass?.let(::classDefByOrNull) }
+            .firstOrNull { classDef -> classDef.methods.any { it.name == "onCreate" && it.parameterTypes.isEmpty() } }
+            ?: throw PatchException("No onCreate in $CAR_PROJECTION_SERVICE or its parents")
+        val method = mutableClassDefBy(owner.type).methods.first { it.name == "onCreate" && it.parameterTypes.isEmpty() }
+        method.addInstructions(
+            0,
+            "invoke-static/range { p0 .. p0 }, Lapp/jaecoo/extension/cluster/CarCamera;->reset(Landroid/content/Context;)V",
+        )
+        logger.info("Hooked CarCamera.reset in ${method.definingClass}->onCreate")
+    }
+}
+
 @Suppress("unused")
 val googleMapsClusterChromePatch = clusterChromePatch(
     name = "Google Maps cluster chrome",
