@@ -3,6 +3,7 @@ package app.jaecoo.extension.waze;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -13,7 +14,8 @@ import java.util.Map;
  * Right after Waze starts, {@code I18n.voiceTag()} is null because Waze has not loaded its config yet,
  * and WazeMod then plays its Vietnamese clips whatever voice is selected. This reads the selected
  * voice straight from Waze's saved config ({@code waze_config.db}) and maps it with WazeMod's own
- * catalog. An unknown voice gives a non-"vi" tag, so no Vietnamese clip is played. Never throws.
+ * catalog. An unknown voice gives a non-"vi" tag, so no Vietnamese clip is played. It also checks
+ * every "vi" that {@code I18n.voiceTag()} returns ({@link #voiceTag}). Never throws.
  */
 public final class WazeVoiceLanguage {
 
@@ -24,7 +26,13 @@ public final class WazeVoiceLanguage {
     private static final String SELECTED_VOICE_SQL = "SELECT value FROM config_values"
             + " WHERE domain = 'user' AND category = 'Voices' AND name = 'Selected voice id'";
 
+    /** WazeMod caches its own answer this long too. */
+    private static final long CONFIRM_MS = 5000;
+
     private static String lastLogged;
+    private static boolean confirmed;
+    private static long confirmedAt;
+    private static String confirmedTag;
 
     private WazeVoiceLanguage() {
     }
@@ -42,6 +50,53 @@ public final class WazeVoiceLanguage {
         } catch (Throwable t) {
             log("voice not loaded yet, lookup failed: " + t);
             return ClipVoice.UNKNOWN;
+        }
+    }
+
+    /**
+     * Called by the patch on every return of {@code I18n.voiceTag()}, so both WazeMod's clips and its
+     * spoken (TTS) sentences follow the selected voice. Only a "vi" is checked.
+     */
+    public static synchronized String voiceTag(String voiceTag) {
+        if (!ClipVoice.VIETNAMESE.equals(voiceTag)) {
+            return voiceTag;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (confirmed && now - confirmedAt < CONFIRM_MS) {
+            return confirmedTag;
+        }
+        String tag;
+        try {
+            String[] asset = loadedVoice();
+            String id = savedVoiceId();
+            String language = wazeLanguage();
+            tag = ClipVoice.confirmVietnamese(asset, id, catalog(), language, new ModTags());
+            log("mod says vi, loaded voice " + (asset == null ? null : asset[0] + "/" + asset[1])
+                    + ", saved voice " + id + ", Waze language " + language + " -> " + tag);
+        } catch (Throwable t) {
+            log("mod says vi, check failed: " + t);
+            tag = null;
+        }
+        confirmed = true;
+        confirmedAt = now;
+        confirmedTag = tag;
+        return tag;
+    }
+
+    private static String[] loadedVoice() {
+        try {
+            String[] asset = (String[]) staticCall(I18N, "selectedVoiceAsset");
+            return asset != null && asset.length >= 3 ? asset : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String wazeLanguage() {
+        try {
+            return (String) staticCall(I18N, "wazeLanguageTag");
+        } catch (Throwable t) {
+            return null;
         }
     }
 

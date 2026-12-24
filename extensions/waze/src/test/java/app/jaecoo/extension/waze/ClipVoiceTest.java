@@ -1,6 +1,7 @@
 package app.jaecoo.extension.waze;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -55,5 +56,33 @@ public class ClipVoiceTest {
         assertEquals(ClipVoice.UNKNOWN, ClipVoice.resolve(null, null, catalog(), TAGS));
         assertEquals(ClipVoice.UNKNOWN, ClipVoice.resolve(null, "  ", catalog(), TAGS));
         assertEquals(ClipVoice.UNKNOWN, ClipVoice.resolve(null, "some_new_voice", catalog(), TAGS));
+    }
+
+    // I18n.voiceTag() says "vi", which may come from Waze's old TTS/prompt settings.
+
+    @Test
+    public void vietnameseFromOldSettingsLosesToTheLoadedVoice() {
+        String[] malay = {"yasmin", "ms-MY", "ms"};
+        assertEquals("ms", ClipVoice.confirmVietnamese(malay, "Vietnamese", catalog(), "vi", TAGS));
+    }
+
+    @Test
+    public void vietnameseFromOldSettingsLosesToTheSavedVoice() {
+        assertEquals("en", ClipVoice.confirmVietnamese(null, "eng_lisa", catalog(), "vi", TAGS));
+    }
+
+    @Test
+    public void unidentifiedVoiceIsNotVietnameseOutsideAVietnameseWaze() {
+        assertNull(ClipVoice.confirmVietnamese(null, "yasmin", catalog(), "ms", TAGS));
+        assertNull(ClipVoice.confirmVietnamese(null, null, null, null, TAGS));
+        assertNull(ClipVoice.confirmVietnamese(new String[] {"x", "", ""}, null, null, "en", TAGS));
+    }
+
+    @Test
+    public void selectedVietnameseVoiceStaysVietnamese() {
+        assertEquals("vi", ClipVoice.confirmVietnamese(new String[] {"a", "vi-VN", "vi"}, null, null, "en", TAGS));
+        assertEquals("vi", ClipVoice.confirmVietnamese(new String[] {"a", "", "vi"}, null, null, "en", TAGS));
+        assertEquals("vi", ClipVoice.confirmVietnamese(null, "Vietnamese", catalog(), "en", TAGS));
+        assertEquals("vi", ClipVoice.confirmVietnamese(null, "some_new_voice", catalog(), "vi", TAGS));
     }
 }

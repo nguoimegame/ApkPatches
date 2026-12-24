@@ -1,6 +1,6 @@
 # Waze (WazeMod 5.24.5.0)
 
-Năm bản vá trong `patches/.../waze/`:
+Sáu bản vá trong `patches/.../waze/`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
@@ -57,6 +57,24 @@ Năm bản vá trong `patches/.../waze/`:
   - Bản đầu (commit `ffdac4f`) lấy ngôn ngữ giao diện Waze (`I18n.uiTag()`) khi chưa biết giọng: sai khi giao diện tiếng
     Việt mà giọng tiếng Anh (hai cài đặt riêng trong Waze), nên trên xe vẫn nghe tiếng Việt.
 
+  - **`vi` sai từ cấu hình cũ (2026-12-24, chủ xe ở Malaysia báo vẫn nghe tiếng Việt):** khi giọng đang chọn chưa nạp,
+    `voiceTag()` rơi về `CONFIG_VALUE_TTS_VOICE_ID` / `CONFIG_VALUE_PROMPTS_PROMPT_NAME` (cấu hình đời cũ của Waze), ở đó
+    có thể còn giọng Việt nên trả `vi` chứ không phải `null`. Bản vá thay mọi `return` của `I18n.voiceTag()` bằng
+    `WazeVoiceLanguage.voiceTag(tag)`: tag khác `vi` giữ nguyên; `vi` thì so với giọng Waze đã nạp
+    (`I18n.selectedVoiceAsset`), rồi giọng đã lưu trong `waze_config.db`; không nhận ra giọng thì chỉ giữ `vi` khi Waze
+    đang dùng tiếng Việt, ngược lại trả `null`. Sửa ở `voiceTag()` nên áp dụng cho cả clip lẫn câu TTS của mod. Log
+    `ApkPatches`: `mod says vi, loaded voice …, saved voice …, Waze language … -> …`. Nguyên nhân suy từ bytecode, chưa
+    có log từ xe.
+
+- **Waze voice download** (`WazeVoiceDownloadPatch.kt`, extension `extensions/waze`, lớp `WazeVoiceDownload`): chọn giọng
+  khác rồi bấm back thì về giọng cũ (chủ xe báo 2026-12-24). Waze tô chọn giọng ngay nhưng chỉ lưu
+  `CONFIG_VALUE_VOICES_SELECTED_VOICE_ID` sau khi tải xong gói giọng bằng `DownloadManager`; ROM J5 (T13J 00.04.16) không
+  có `com.android.providers.downloads` (bản dump ROM J7 T26 cũng không thấy), nên tải lỗi và Waze chỉ ghi log.
+  - Bản vá chèn vào đầu hàm suspend `download(Uri, Uri)` gọi `DownloadManager.enqueue` (`com.waze.utils.ai.a`, tìm theo
+    hình dạng). Máy không có provider `downloads` thì extension tự tải qua HTTPS (hàm chạy trên IO dispatcher) và trả
+    khác `null` = thành công; có provider hoặc tải lỗi thì trả `null`, Waze chạy như cũ. Tải xe 3D cũng dùng hàm này.
+  - Log `ApkPatches`: `no DownloadManager on this device, downloaded voice.zip (… bytes)`.
+
 - **Waze car app host** (`shared/carapp/CarAppHostPatch.kt`, extension `extensions/cluster`, `ProjectionGate.allowedHost`):
   cho JaecooApp làm host Android Auto của `com.waze.car_lib.WazeCarAppService` (exported, không khai `permission`) để
   vẽ bản đồ Waze vào card JLauncher. Xem mục *Chiếu vào card JLauncher* bên dưới.
@@ -106,4 +124,12 @@ Workflow `.github/workflows/auto-patch-waze.yml` kết hợp `tools/upstream.py`
   - lưu giọng `Vietnamese`: `voiceTag()` vẫn `null`, `clipVoiceTag` ra `vi`, vẫn phát clip tiếng Việt như cũ.
   Emulator chưa đăng nhập được Waze ("Something went wrong" khi tạo tài khoản khách) nên không thử giọng TTS tải từ server.
   **Cần thử trên xe**: mở Waze với giọng tiếng Anh, xem log `ApkPatches` và `WazeGW-I18n`.
+- `Waze voice download` và phần `vi` của `Waze voice clip language` (2026-12-24), WazeMod V17.3 trên emulator
+  `Api36_Assistant`, bản debuggable cục bộ, gọi thẳng use case chọn giọng của Waze qua JDWP (chưa đăng nhập nên không
+  bấm được màn chọn giọng; giọng và gói zip là dữ liệu thử). So với bản không có hai bản vá:
+  - Tắt `com.android.providers.downloads`, chọn giọng khác: bản đối chứng giữ giọng cũ; bản vá tải gói, đổi và lưu
+    giọng mới, mở lại app vẫn còn. Bật lại provider: đổi giọng vẫn được.
+  - `CONFIG_VALUE_PROMPTS_PROMPT_NAME=Vietnamese`, giọng chưa nạp: bản đối chứng trả `vi` và câu TTS tiếng Việt; bản vá
+    trả `null`/`en` theo giọng đã lưu, và vẫn `vi` khi giọng đã lưu là giọng Việt.
+  - Chưa thử với V18, gói giọng thật của Waze, âm thanh khi dẫn đường, và trên xe.
 - **Chưa cài, chưa thử trên xe.** Cần thử: Waze lên bản đồ (hết trắng), chiếu lên đồng hồ thì các phần trong danh sách biến mất, về màn giữa thì hiện lại.

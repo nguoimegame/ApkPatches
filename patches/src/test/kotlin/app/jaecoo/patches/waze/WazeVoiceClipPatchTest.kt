@@ -43,4 +43,11 @@ class WazeVoiceClipPatchTest {
     fun failsWhenTheResultIsDropped() {
         assertFailsWith<PatchException> { voiceTagResultIndex(listOf(callI18n("voiceTag"), nop)) }
     }
+
+    @Test
+    fun findsEveryReturnLastFirst() {
+        val ret: Instruction = BuilderInstruction11x(Opcode.RETURN_OBJECT, 0)
+        assertEquals(listOf(3, 1), returnObjectIndexes(listOf(nop, ret, nop, ret)))
+        assertFailsWith<PatchException> { returnObjectIndexes(listOf(nop)) }
+    }
 }

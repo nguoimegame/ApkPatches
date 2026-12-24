@@ -3,6 +3,7 @@ package app.jaecoo.patches.waze
 import app.jaecoo.patches.shared.Constants.COMPATIBILITY_WAZE
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
@@ -42,12 +43,23 @@ internal fun voiceTagResultIndex(instructions: List<Instruction>): Int {
     return result
 }
 
+/** Indexes of every `return-object` of `I18n.voiceTag()`, last first so edits keep the others valid. */
+internal fun returnObjectIndexes(instructions: List<Instruction>): List<Int> {
+    val found = instructions.indices.filter { instructions[it].opcode == Opcode.RETURN_OBJECT }
+    if (found.isEmpty()) throw PatchException("I18n.voiceTag() returns nothing; WazeMod changed, see docs/waze.md")
+    return found.reversed()
+}
+
 /**
  * WazeMod plays its built-in Vietnamese clips (`voice_waze/`, `voice_short/`) unless
  * `I18n.voiceTag()` names a language other than `vi`. Right after Waze starts its config is not
  * loaded, `voiceTag()` is null and the first "current speed limit" line was Vietnamese whatever
  * voice was selected. When the voice is not known yet, `WazeVoiceLanguage.clipVoiceTag` reads the
  * selected voice Waze saved in `waze_config.db`; a voice it cannot identify plays no Vietnamese clip.
+ *
+ * While the selected voice is not loaded, `voiceTag()` can also answer `vi` from Waze's old TTS/prompt
+ * settings, so every answer goes through `WazeVoiceLanguage.voiceTag`, which checks a `vi` against the
+ * selected voice. That covers the clips and WazeMod's spoken (TTS) sentences.
  * See docs/waze.md.
  */
 @Suppress("unused")
@@ -77,5 +89,29 @@ val wazeVoiceClipLanguagePatch = patch(
                 move-result-object v$register
             """.trimIndent(),
         )
+
+        val voiceTag = Fingerprint(
+            definingClass = WAZE_I18N_CLASS,
+            name = "voiceTag",
+            returnType = "Ljava/lang/String;",
+            parameters = listOf(),
+        ).method
+        val voiceTagCode = voiceTag.implementation?.instructions?.toList()
+            ?: throw PatchException("I18n.voiceTag() has no code")
+        for (index in returnObjectIndexes(voiceTagCode)) {
+            val tag = (voiceTagCode[index] as OneRegisterInstruction).registerA
+            // Replace the return itself: branches that jump to it must reach the call too.
+            voiceTag.replaceInstruction(
+                index,
+                "invoke-static/range { v$tag .. v$tag }, $EXTENSION_CLASS->voiceTag(Ljava/lang/String;)Ljava/lang/String;",
+            )
+            voiceTag.addInstructions(
+                index + 1,
+                """
+                    move-result-object v$tag
+                    return-object v$tag
+                """.trimIndent(),
+            )
+        }
     }
 }
