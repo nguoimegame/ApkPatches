@@ -325,11 +325,11 @@ class WazeUpstreamParseAndSelectTest(unittest.TestCase):
         self.assertEqual(versions[0]['builds'][0]['id'], 'cmabc123456789012345')
 
     def test_select_waze_build_filters_out_dual_beta_and_android_above_11(self):
-        chosen = upstream.select_waze_build(SAMPLE_VERSIONS, max_min_android=11)
+        chosen = upstream.select_waze_build(SAMPLE_VERSIONS, max_min_android=11, revision=3)
         self.assertEqual(chosen['build_id'], 'cmwxe05ts01o601nin1n1mc5g')
         self.assertEqual(chosen['version_name'], 'V17.2')
-        self.assertEqual(chosen['release_tag'], 'waze-v17-2-cmwxe05ts0')
-        self.assertEqual(chosen['out_filename'], 'Waze_Mod_V17.2-jaecoo-patched.apk')
+        self.assertEqual(chosen['release_tag'], 'waze-v17-2-cmwxe05ts0-r3')
+        self.assertEqual(chosen['out_filename'], 'Waze_Mod_V17.2-r3-jaecoo-patched.apk')
         self.assertEqual(
             chosen['download_url'],
             'https://wazemod.io.vn/api/download/cmwxe05ts01o601nin1n1mc5g',
@@ -406,7 +406,8 @@ class LocalHttpUpstreamTest(unittest.TestCase):
             with open(gh_out, encoding='utf-8') as f:
                 gh_text = f.read()
             self.assertIn('has_update=true\n', gh_text)
-            self.assertIn('release_tag=waze-v17-2-cmwxe05ts0\n', gh_text)
+            rev = upstream.read_revision(upstream.WAZE_REVISION_FILE)
+            self.assertIn(f'release_tag=waze-v17-2-cmwxe05ts0-r{rev}\n', gh_text)
 
             # Same build_id already released -> has_update=false
             rc2 = upstream.main([

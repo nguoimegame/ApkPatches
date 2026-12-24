@@ -200,8 +200,26 @@ def _sanitize_slug(text):
     return re.sub(r'[^a-z0-9._-]+', '-', (text or 'latest').lower()).strip('-') or 'latest'
 
 
-def select_waze_build(versions, max_min_android=HEAD_UNIT_ANDROID, channel='stable'):
-    """Pick the latest overwrite (com.waze) AA build compatible with the head unit's Android level."""
+WAZE_REVISION_FILE = os.path.join(HERE, '..', 'patches', 'src', 'main', 'resources', 'app', 'jaecoo', 'patches',
+                                  'waze', 'revision.txt')
+
+
+def read_revision(path):
+    """Our build number on top of one upstream version."""
+    with open(path, encoding='utf-8') as f:
+        text = f.read().strip()
+    if not text.isdigit() or int(text) <= 0:
+        raise ValueError(f'{path} must hold a positive number, got {text!r}')
+    return int(text)
+
+
+def select_waze_build(versions, max_min_android=HEAD_UNIT_ANDROID, channel='stable', revision=None):
+    """Pick the latest overwrite (com.waze) AA build compatible with the head unit's Android level.
+
+    The tag and file carry the patch revision: a rebuild of the same WazeMod gets a new R2 object, so the store's
+    main branch keeps serving the APK its sha256 names.
+    """
+    rev = read_revision(WAZE_REVISION_FILE) if revision is None else int(revision)
     for ver in versions:
         builds = ver.get('builds') or []
         candidates = []
@@ -228,7 +246,7 @@ def select_waze_build(versions, max_min_android=HEAD_UNIT_ANDROID, channel='stab
         slug = _sanitize_slug(ver.get('slug') or ver_name)
         build_id = str(chosen.get('id') or '').strip()
         short_id = re.sub(r'[^a-z0-9]+', '', build_id.lower())[:10] or 'latest'
-        release_tag = f'waze-{slug}-{short_id}'
+        release_tag = f'waze-{slug}-{short_id}-r{rev}'
         safe_ver = re.sub(r'[^A-Za-z0-9._-]+', '_', ver_name)
         direct_url = chosen.get('downloadUrl') or chosen.get('mirrorUrl') or ''
         primary_url = (WAZEMOD_DOWNLOAD_API + build_id) if build_id else direct_url
@@ -247,7 +265,7 @@ def select_waze_build(versions, max_min_android=HEAD_UNIT_ANDROID, channel='stab
             'download_url': primary_url,
             'fallback_url': fallback_url,
             'release_tag': release_tag,
-            'out_filename': f'Waze_Mod_{safe_ver}-jaecoo-patched.apk',
+            'out_filename': f'Waze_Mod_{safe_ver}-r{rev}-jaecoo-patched.apk',
         }
 
     raise ValueError(f'No compatible WazeMod build found (channel={channel}, max_min_android={max_min_android})')
@@ -745,11 +763,7 @@ YOUTUBE_REVISION_FILE = os.path.join(HERE, '..', 'patches', 'src', 'main', 'reso
 
 def youtube_revision(path=YOUTUBE_REVISION_FILE):
     """Our build number on top of the vanced.to version (the patch appends it to versionName)."""
-    with open(path, encoding='utf-8') as f:
-        text = f.read().strip()
-    if not text.isdigit() or int(text) <= 0:
-        raise ValueError(f'{path} must hold a positive number, got {text!r}')
-    return int(text)
+    return read_revision(path)
 
 
 def youtube_check_meta(resolved, revision=None):
