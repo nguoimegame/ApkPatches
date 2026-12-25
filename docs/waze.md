@@ -1,6 +1,6 @@
 # Waze (WazeMod 5.24.5.0)
 
-Sáu bản vá trong `patches/.../waze/`:
+Bảy bản vá trong `patches/.../waze/`:
 - **Waze automotive fix:** `CommonUtils.isAutomotiveOS(Context)` trả `false` (head unit khai báo
   `android.hardware.type.automotive` nên Waze không dựng bản đồ, trắng màn).
 - **Waze cluster chrome:** ẩn khi cửa sổ nằm trên display phụ:
@@ -74,6 +74,11 @@ Sáu bản vá trong `patches/.../waze/`:
     hình dạng). Máy không có provider `downloads` thì extension tự tải qua HTTPS (hàm chạy trên IO dispatcher) và trả
     khác `null` = thành công; có provider hoặc tải lỗi thì trả `null`, Waze chạy như cũ. Tải xe 3D cũng dùng hàm này.
   - Log `ApkPatches`: `no DownloadManager on this device, downloaded voice.zip (… bytes)`.
+
+- **Waze version name** (`WazeVersionPatch.kt`): nối phiên bản WazeMod (`assets/wz_mod_version.txt`, `V18` → `18.0`) và
+  `waze/revision.txt` vào `versionName` (`5.27.90.900` → `5.27.90.900.18.0.3`) để jstore báo cập nhật; WazeMod V17.2–V18
+  đều là `5.27.90.900`. `versionCode` giữ nguyên. Waze gửi server phiên bản ghi cứng trong code, không đọc
+  `versionName`; chỗ đọc là màn "Giới thiệu", log chẩn đoán, giao thức HUD của mod và Firebase.
 
 - **Waze car app host** (`shared/carapp/CarAppHostPatch.kt`, extension `extensions/cluster`, `ProjectionGate.allowedHost`):
   cho JaecooApp làm host Android Auto của `com.waze.car_lib.WazeCarAppService` (exported, không khai `permission`) để

@@ -19,11 +19,11 @@ internal fun parseRevision(text: String, resource: String): Int =
     text.trim().toIntOrNull()?.takeIf { it > 0 }
         ?: throw PatchException("$resource must hold a positive number, got '${text.trim()}'")
 
-/** `21.35.448` + 2 = `21.35.448.2`. The upstream name must be a plain literal, not a resource reference. */
-internal fun revisedVersionName(upstream: String, revision: Int): String {
+/** `21.35.448` + 2 = `21.35.448.2`; [modVersion], when given, goes in between. The upstream name must be a plain literal, not a resource reference. */
+internal fun revisedVersionName(upstream: String, revision: Int, modVersion: String? = null): String {
     val name = upstream.trim()
     if (name.isEmpty() || name.startsWith("@")) {
         throw PatchException("Unexpected android:versionName '$upstream' in the manifest")
     }
-    return "$name.$revision"
+    return listOfNotNull(name, modVersion, revision).joinToString(".")
 }
