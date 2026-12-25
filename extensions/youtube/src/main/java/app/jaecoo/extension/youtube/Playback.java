@@ -22,8 +22,8 @@ import java.util.concurrent.Executors;
 /**
  * The one player of the embed: the H.264 video and AAC audio streams merged in a relocated
  * ExoPlayer (app.jaecoo.media3), drawn into whichever TextureView {@link #setVideoView} names, so
- * moving the video between the card and the panel never reloads it. A {@link PlayQueue} holds the
- * list the video was picked from: next and previous walk it, and a video that ends plays the next.
+ * moving the video between the card and the panel never reloads it. A {@link PlayQueue} says what
+ * next and previous play; a video that ends plays the next.
  * All methods on the main thread.
  */
 final class Playback {
@@ -93,10 +93,15 @@ final class Playback {
         return queue.hasPrevious();
     }
 
-    /** Plays [ids] from [index]; next, previous and the end of a video walk the rest. */
+    /** Plays the video [index] of [ids], the list it was tapped in. */
     void play(List<String> ids, int index) {
         queue.set(ids, index);
         load(queue.current());
+    }
+
+    /** YouTube's suggestions for [forId]: the next videos while it is the one playing. */
+    void suggest(String forId, List<String> ids) {
+        queue.suggest(forId, ids);
     }
 
     /** The next video of the queue; false (nothing changes) at its end. */

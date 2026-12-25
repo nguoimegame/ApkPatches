@@ -22,7 +22,8 @@ import org.json.JSONObject;
  * The signed-in lists of the card: home and subscriptions, read from innertube {@code browse}
  * (ANDROID client) with the account's OAuth token. The first page of each list is cached on disk
  * (parsed videos only, never the raw response) and answers for 15 minutes. Blocking: call off the
- * main thread. Logs nothing about titles or tokens.
+ * main thread. Logs nothing about titles or tokens. The suggestions for a video ({@link #related}) are asked for
+ * without the account.
  */
 final class Feed {
 
@@ -32,6 +33,13 @@ final class Feed {
     static final long CACHE_MS = 15 * 60_000L;
     private static final String URL = "https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false";
     private static final String SEARCH_URL = "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
+    private static final String NEXT_URL = "https://youtubei.googleapis.com/youtubei/v1/next?prettyPrint=false";
+    /**
+     * The client the suggestions are asked as: its reply is some 25 times smaller than the ANDROID client's and lists
+     * plain video renderers. It takes no OAuth token.
+     */
+    private static final String MOBILE_WEB = "MWEB";
+    private static final String MOBILE_WEB_VERSION = "2.20261201.00.00";
     /** What YouTube's own search box asks; for an empty query and an account it answers the search history. */
     private static final String SUGGEST_URL = "https://suggestqueries.google.com/complete/search?ds=yt&oe=UTF-8&xssi=t"
         + "&client=youtube-android-pb&q=";
@@ -83,6 +91,9 @@ final class Feed {
     /** The last search history read, in memory only. */
     private volatile List<String> lastHistory = Collections.emptyList();
 
+    /** The suggestions read last, in memory only. */
+    private volatile Related lastRelated;
+
     Feed(File cacheDir, String clientVersion, String hl, String gl, TokenSource tokens, Transport transport,
          Clock clock) {
         this.cacheDir = cacheDir;
@@ -120,6 +131,53 @@ final class Feed {
     /** The page after [continuation] of a search. */
     FeedPage moreSearch(String continuation) throws FeedError {
         return request(SEARCH_URL, continuationKey(continuation));
+    }
+
+    /**
+     * What YouTube suggests to watch after [videoId], without that video itself; one page. The last answer is kept, so
+     * the queue and both surfaces' lists ask once per video unless [force]d.
+     */
+    FeedPage related(String videoId, boolean force) throws FeedError {
+        FeedPage kept = force ? null : cachedRelated(videoId);
+        if (kept != null) {
+            return kept;
+        }
+        try {
+            Response response = send(NEXT_URL, mobileWebBody(videoId), null);
+            if (response.code != 200) {
+                throw new FeedError(EmbedContract.ERROR_NETWORK);
+            }
+            List<FeedVideo> videos = new ArrayList<>();
+            for (FeedVideo v : FeedParser.parse(new JSONObject(response.text())).videos) {
+                if (!v.videoId.equals(videoId)) {
+                    videos.add(v);
+                }
+            }
+            // The reply's continuation is not only the suggestions' (comments have one too): one page is enough.
+            FeedPage page = new FeedPage(videos, null);
+            lastRelated = new Related(videoId, page);
+            return page;
+        } catch (FeedError e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new FeedError(EmbedContract.ERROR_NETWORK, t);
+        }
+    }
+
+    /** The suggestions for [videoId] when they are the ones read last, or null. */
+    FeedPage cachedRelated(String videoId) {
+        Related last = lastRelated;
+        return last != null && last.videoId.equals(videoId) ? last.page : null;
+    }
+
+    private static final class Related {
+        final String videoId;
+        final FeedPage page;
+
+        Related(String videoId, FeedPage page) {
+            this.videoId = videoId;
+            this.page = page;
+        }
     }
 
     /**
@@ -240,13 +298,19 @@ final class Feed {
         }
     }
 
+    /** As the account's YouTube app, or as an anonymous mobile browser when [token] is null. */
     private Response send(String url, byte[] body, String token) throws FeedError {
         Map<String, String> headers = new HashMap<>();
         if (body != null) {
             headers.put("Content-Type", "application/json; charset=utf-8");
         }
-        headers.put("User-Agent", "com.google.android.youtube/" + clientVersion + " (Linux; U; Android 11) gzip");
-        headers.put("Authorization", "Bearer " + token);
+        if (token == null) {
+            headers.put("User-Agent", "Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 (KHTML, like Gecko)"
+                + " Chrome/140.0.0.0 Mobile Safari/537.36");
+        } else {
+            headers.put("User-Agent", "com.google.android.youtube/" + clientVersion + " (Linux; U; Android 11) gzip");
+            headers.put("Authorization", "Bearer " + token);
+        }
         try {
             return transport.send(url, body, headers);
         } catch (IOException e) {
@@ -256,20 +320,28 @@ final class Feed {
 
     private byte[] body(String[] key) throws FeedError {
         try {
-            JSONObject client = new JSONObject()
+            return body(new JSONObject()
                 .put("clientName", "ANDROID")
                 .put("clientVersion", clientVersion)
-                .put("androidSdkVersion", SDK)
-                .put("hl", hl)
-                .put("gl", gl);
-            return new JSONObject()
-                .put("context", new JSONObject().put("client", client))
-                .put(key[0], key[1])
-                .toString()
-                .getBytes(StandardCharsets.UTF_8);
+                .put("androidSdkVersion", SDK), key);
         } catch (JSONException e) {
             throw new FeedError(EmbedContract.ERROR_NETWORK, e);
         }
+    }
+
+    private byte[] mobileWebBody(String videoId) throws JSONException {
+        return body(new JSONObject()
+            .put("clientName", MOBILE_WEB)
+            .put("clientVersion", MOBILE_WEB_VERSION), new String[] {"videoId", videoId});
+    }
+
+    private byte[] body(JSONObject client, String[] key) throws JSONException {
+        client.put("hl", hl).put("gl", gl);
+        return new JSONObject()
+            .put("context", new JSONObject().put("client", client))
+            .put(key[0], key[1])
+            .toString()
+            .getBytes(StandardCharsets.UTF_8);
     }
 
     // --- cache ---

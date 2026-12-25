@@ -1,0 +1,12 @@
+{"contents":{"singleColumnWatchNextResults":{"results":{"results":{"contents":[
+ {"slimVideoMetadataSectionRenderer":{"contents":[]}},
+ {"itemSectionRenderer":{"contents":[
+  {"videoWithContextRenderer":{"videoId":"RRRRRRRRRR1","headline":{"runs":[{"text":"Related one"}]},"shortBylineText":{"runs":[{"text":"Channel R"}]},"lengthText":{"runs":[{"text":"4:10"}]},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/vi/RRRRRRRRRR1/hqdefault.jpg","width":336}]}}},
+  {"videoWithContextRenderer":{"videoId":"PLAYINGNOW1","headline":{"runs":[{"text":"The playing one"}]},"lengthText":{"runs":[{"text":"3:33"}]}}},
+  {"videoWithContextRenderer":{"videoId":"LIVELIVELI1","headline":{"runs":[{"text":"Live now"}]}}},
+  {"videoWithContextRenderer":{"videoId":"RRRRRRRRRR2","headline":{"runs":[{"text":"Related two"}]},"lengthText":{"runs":[{"text":"1:00:00"}]}}}
+ ]}},
+ {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"COMMENTS"}}}}
+]}}}},
+"playerOverlays":{"playerOverlayRenderer":{"endScreen":{"watchNextEndScreenRenderer":{"results":[
+ {"endScreenVideoRenderer":{"videoId":"RRRRRRRRRR1","title":{"simpleText":"Related one"},"lengthText":{"simpleText":"4:10"}}}]}}}}}
