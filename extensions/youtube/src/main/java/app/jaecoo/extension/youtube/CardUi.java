@@ -125,6 +125,11 @@ final class CardUi {
             }
 
             @Override
+            public void onRelated(String videoId, List<String> ids) {
+                playback.suggest(videoId, ids);
+            }
+
+            @Override
             public void onLongPress() {
                 actions.onLongPress();
             }
@@ -167,7 +172,10 @@ final class CardUi {
         touch.setOnLongClickListener(longPress);
         playerPane.addView(touch, new FrameLayout.LayoutParams(-1, -1));
         back = playerButton(Glyph.Kind.BACK, theme.t("Danh sách", "List"), Gravity.TOP | Gravity.START, 6, 6, 0, 0);
-        back.setOnClickListener(v -> actions.onBackToList());
+        back.setOnClickListener(v -> {
+            browse.showRelated(playback.videoId());
+            actions.onBackToList();
+        });
         playerButtons = new LinearLayout(context);
         playerButtons.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams playerButtonsLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);

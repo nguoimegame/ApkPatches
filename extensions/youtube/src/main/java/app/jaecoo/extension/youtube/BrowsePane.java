@@ -3,6 +3,7 @@ package app.jaecoo.extension.youtube;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -15,6 +16,7 @@ import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -25,8 +27,8 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 
 /**
- * The video lists of one surface: two tabs (home, subscriptions), refresh, and the videos as rows (the card) or as a
- * grid (the panel), with paging, sign-in and errors. Lists load on the loader thread both surfaces share. Main thread
+ * The video lists of one surface: the tabs (suggestions for the playing video while there is one, home,
+ * subscriptions), refresh, and the videos as rows (the card) or as a grid (the panel), with paging, sign-in and errors. Lists load on the loader thread both surfaces share. Main thread
  * only.
  */
 final class BrowsePane {
@@ -41,9 +43,16 @@ final class BrowsePane {
 
         /** A search suggestion was tapped. */
         void onSuggestionPick(String query);
+
+        /** The videos suggested after [videoId] were read: next plays from what the list shows. */
+        void onRelated(String videoId, List<String> ids);
     }
 
-    private static final String[] TABS = {Feed.HOME, Feed.SUBSCRIPTIONS};
+    /** Suggestions for the playing video: not a list of the account, see {@link Feed#related}. */
+    private static final String RELATED = "related";
+    private static final String[] TABS = {RELATED, Feed.HOME, Feed.SUBSCRIPTIONS};
+    private static final int RELATED_TAB = 0;
+    private static final int HOME_TAB = 1;
     private static final int LOAD_MORE_BEFORE_END = 4;
     private static final float GRID_CELL_DP = 220;
     private static final long MESSAGE_MS = 3000;
@@ -65,6 +74,7 @@ final class BrowsePane {
     private final LinearLayout root;
     private final LinearLayout header;
     private final TextView[] tabViews = new TextView[TABS.length];
+    private final HorizontalScrollView tabsScroll;
     private final ImageView refresh;
     private final GridView list;
     private final ProgressBar spinner;
@@ -72,7 +82,7 @@ final class BrowsePane {
     private final SuggestDropdown dropdown;
     private final Adapter adapter = new Adapter();
 
-    private int tab;
+    private int tab = HOME_TAB;
     /** The search shown instead of a tab's list, or null. */
     private String searchQuery;
     private String continuation;
@@ -106,10 +116,13 @@ final class BrowsePane {
         header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, theme.dp(grid ? 8 : 2));
+        String[] tabNames = {theme.t("Gợi ý", "Suggested"), theme.t("Trang chủ", "Home"),
+            theme.t("Kênh đăng ký", "Subscriptions")};
+        LinearLayout tabs = new LinearLayout(context);
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             TextView t = new TextView(context);
-            t.setText(i == 0 ? theme.t("Trang chủ", "Home") : theme.t("Kênh đăng ký", "Subscriptions"));
+            t.setText(tabNames[i]);
             t.setTextSize(TypedValue.COMPLEX_UNIT_PX, theme.sp(grid ? 16 : 14));
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
@@ -119,12 +132,22 @@ final class BrowsePane {
                 selectTab(index);
             });
             t.setOnLongClickListener(longPress);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // The selected tab has its own background; Android's focus box would look like a second one.
+                t.setDefaultFocusHighlightEnabled(false);
+            }
             tabViews[i] = t;
             LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(-2, -2);
             tabLp.setMarginEnd(theme.dp(4));
-            header.addView(t, tabLp);
+            tabs.addView(t, tabLp);
         }
-        header.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1f));
+        // On a narrow card the tabs scroll sideways, so refresh and the surface's buttons always fit.
+        tabsScroll = new HorizontalScrollView(context);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
+        tabsScroll.setHorizontalFadingEdgeEnabled(true);
+        tabsScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        tabsScroll.addView(tabs, new FrameLayout.LayoutParams(-2, -2));
+        header.addView(tabsScroll, new LinearLayout.LayoutParams(0, -2, 1f));
         float iconDp = grid ? 44 : 32;
         refresh = theme.icon(context, Glyph.Kind.REFRESH, theme.secondary, 0, iconDp, theme.t("Làm mới", "Refresh"));
         refresh.setOnClickListener(v -> load(true));
@@ -194,12 +217,32 @@ final class BrowsePane {
         }
     }
 
-    /** Marks the video that is playing. */
+    /**
+     * Marks the video that is playing. The suggestions follow it; without a video their tab goes away, and the list
+     * under it back to home.
+     */
     void setPlaying(String videoId) {
-        if (!TextUtils.equals(playingId, videoId)) {
-            playingId = videoId;
+        if (TextUtils.equals(playingId, videoId)) {
+            return;
+        }
+        playingId = videoId;
+        if (tab == RELATED_TAB && searchQuery == null) {
+            selectTab(videoId == null ? HOME_TAB : RELATED_TAB);
+        } else {
+            styleTabs();
             adapter.notifyDataSetChanged();
         }
+    }
+
+    /** From the player to the list: what to watch after the video [videoId] that goes on playing. */
+    void showRelated(String videoId) {
+        if (videoId == null) {
+            return;
+        }
+        suggest(null);
+        playingId = videoId;
+        selectTab(RELATED_TAB);
+        tabsScroll.scrollTo(0, 0);
     }
 
     /** A playback error: a short message over the list. */
@@ -311,9 +354,9 @@ final class BrowsePane {
     private void selectTab(int index) {
         opened = true;
         searchQuery = null;
-        tab = index;
+        tab = index == RELATED_TAB && playingId == null ? HOME_TAB : index;
         styleTabs();
-        FeedPage cached = feed.cached(TABS[index]);
+        FeedPage cached = tab == RELATED_TAB ? feed.cachedRelated(playingId) : feed.cached(TABS[tab]);
         adapter.set(cached == null ? new ArrayList<>() : cached.videos);
         continuation = cached == null ? null : cached.continuation;
         list.setSelection(0);
@@ -325,18 +368,27 @@ final class BrowsePane {
         final int gen = ++loadGeneration;
         final String browseId = TABS[tab];
         final String query = searchQuery;
+        final String relatedTo = query == null && tab == RELATED_TAB ? playingId : null;
         loading = true;
         spinner.setVisibility(View.VISIBLE);
         loader.execute(() -> {
             try {
-                FeedPage page = query != null ? feed.search(query) : feed.load(browseId, force);
+                FeedPage page = query != null ? feed.search(query)
+                    : relatedTo != null ? feed.related(relatedTo, force) : feed.load(browseId, force);
                 main.post(() -> {
                     if (gen != loadGeneration) {
                         return;
                     }
                     loaded();
                     adapter.set(page.videos);
+                    if (message.isClickable()) {
+                        // "Tap to retry" or "sign in" is done with; a playback error over the list stays its time.
+                        message.setVisibility(View.GONE);
+                    }
                     continuation = page.continuation;
+                    if (relatedTo != null) {
+                        listener.onRelated(relatedTo, adapter.ids());
+                    }
                     if (page.videos.isEmpty()) {
                         showMessage(theme.t("Không có video", "No videos"), null);
                     }
@@ -429,6 +481,7 @@ final class BrowsePane {
         for (int i = 0; i < tabViews.length; i++) {
             boolean selected = searchQuery == null && i == tab;
             TextView t = tabViews[i];
+            t.setVisibility(i == RELATED_TAB && playingId == null ? View.GONE : View.VISIBLE);
             t.setTextColor(selected ? theme.text : theme.secondary);
             t.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
             t.setBackground(selected ? rounded((theme.text & 0x00FFFFFF) | 0x22000000, 12) : null);

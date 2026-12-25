@@ -19,6 +19,7 @@ import android.view.SurfaceControlViewHost;
 import android.view.TextureView;
 import app.jaecoo.youtube.IYouTubeEmbed;
 import app.jaecoo.youtube.IYouTubeEmbedCallback;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
@@ -47,6 +48,8 @@ public final class YouTubeEmbedService extends Service {
     private Playback playback;
     private MediaKeys keys;
     private Feed feed;
+    /** The video whose suggestions were asked for last; null without a video. */
+    private String relatedTo;
     private ThumbLoader thumbs;
     /** One thread for both surfaces' lists, so they never write the list cache at once. */
     private ExecutorService loader;
@@ -486,6 +489,7 @@ public final class YouTubeEmbedService extends Service {
             @Override
             public void onState(int state, String videoId, String title) {
                 route.playing(videoId != null);
+                loadRelated(videoId);
                 if (state == EmbedContract.STATE_PLAYING) {
                     route.hostPaused(false);
                 }
@@ -529,6 +533,38 @@ public final class YouTubeEmbedService extends Service {
             }
         });
         keys = MediaKeys.create(this, playback);
+    }
+
+    /** A new video: what YouTube suggests after it becomes the next videos. Without an answer the queue copes. */
+    private void loadRelated(String videoId) {
+        if (videoId == null || videoId.equals(relatedTo)) {
+            relatedTo = videoId;
+            return;
+        }
+        relatedTo = videoId;
+        final Feed from = feed;
+        final Playback to = playback;
+        if (loader == null || from == null || to == null) {
+            return;
+        }
+        loader.execute(() -> {
+            try {
+                List<String> ids = new ArrayList<>();
+                for (FeedVideo v : from.related(videoId, false).videos) {
+                    ids.add(v.videoId);
+                }
+                post(() -> {
+                    if (playback == to) {
+                        to.suggest(videoId, ids);
+                        applyRoute();
+                    }
+                });
+            } catch (Throwable t) {
+                // Never let the loader thread kill YouTube.
+                Log.i(Embed.TAG, "related failed: "
+                    + (t instanceof FeedError ? "code=" + ((FeedError) t).code : t.getClass().getSimpleName()));
+            }
+        });
     }
 
     private void setCallback(IYouTubeEmbedCallback cb) {
@@ -585,6 +621,7 @@ public final class YouTubeEmbedService extends Service {
                 suggester = null;
             }
             feed = null;
+            relatedTo = null;
             unlinkCallback();
         } catch (Throwable t) {
             Log.w(Embed.TAG, "release failed", t);

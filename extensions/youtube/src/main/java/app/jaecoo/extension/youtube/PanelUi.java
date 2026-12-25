@@ -173,7 +173,7 @@ final class PanelUi {
         LinearLayout right = new LinearLayout(context);
         right.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         right.addView(control(context, theme, Glyph.Kind.LIST, 44, theme.t("Danh sách", "List"),
-            v -> browsing = true));
+            v -> openList()));
         buttons.addView(right, new LinearLayout.LayoutParams(0, -2, 1f));
         controls.addView(buttons);
         root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -196,6 +196,11 @@ final class PanelUi {
             @Override
             public void onSuggestionPick(String query) {
                 actions.onSuggestionPick(query);
+            }
+
+            @Override
+            public void onRelated(String videoId, List<String> ids) {
+                playback.suggest(videoId, ids);
             }
 
             @Override
@@ -331,6 +336,12 @@ final class PanelUi {
         playPauseGlyph.setKind(playing ? Glyph.Kind.PAUSE : Glyph.Kind.PLAY);
         enable(previous, playback.hasPrevious());
         enable(next, playback.hasNext());
+    }
+
+    /** The grid over the playing video, on what to watch next. */
+    private void openList() {
+        browsing = true;
+        browse.showRelated(playback.videoId());
     }
 
     private static void enable(View button, boolean on) {
