@@ -21,7 +21,6 @@ import app.jaecoo.youtube.IYouTubeEmbed;
 import app.jaecoo.youtube.IYouTubeEmbedCallback;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -193,6 +192,7 @@ public final class YouTubeEmbedService extends Service {
         }
         setCallback(cb);
         ensureCore();
+        feed.setLanguage(UiTheme.languageTag(config));
         releaseSurface(surface);
         DisplayManager dm = getSystemService(DisplayManager.class);
         Display display = dm.getDisplay(displayId);
@@ -226,6 +226,9 @@ public final class YouTubeEmbedService extends Service {
         // JaecooApp lays a surface out again when it comes back on screen.
         route.hostPaused(false);
         syncKeys();
+        if (feed != null && config != null) {
+            feed.setLanguage(UiTheme.languageTag(config));
+        }
         if (surface == EmbedContract.SURFACE_PANEL) {
             if (panelHost != null) {
                 panelHost.relayout(width, height);
@@ -481,9 +484,7 @@ public final class YouTubeEmbedService extends Service {
         thumbs = new ThumbLoader(THUMB_CACHE_BYTES);
         loader = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-feed"));
         suggester = Executors.newSingleThreadExecutor(r -> new Thread(r, "yt-embed-suggest"));
-        Locale locale = Locale.getDefault();
-        String country = locale.getCountry().isEmpty() ? "US" : locale.getCountry();
-        feed = new Feed(getCacheDir(), versionName(), locale.getLanguage(), country, new Auth(this),
+        feed = new Feed(getCacheDir(), versionName(), UiTheme.languageTag(null), new Auth(this),
             new HttpTransport(), System::currentTimeMillis);
         playback = new Playback(this, new Playback.Listener() {
             @Override

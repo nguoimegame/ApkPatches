@@ -52,7 +52,7 @@ final class UiTheme {
 
     static UiTheme from(Bundle config, float density) {
         Bundle c = config == null ? Bundle.EMPTY : config;
-        String locale = c.getString(EmbedContract.CONFIG_LOCALE, Locale.getDefault().toLanguageTag());
+        String locale = languageTag(c);
         return new UiTheme(
             c.getBoolean(EmbedContract.CONFIG_NIGHT, true),
             c.getInt(EmbedContract.CONFIG_CARD_BG, DEFAULT_BG),
@@ -64,6 +64,12 @@ final class UiTheme {
             clampCorner(c.getFloat(EmbedContract.CONFIG_CORNER, 0f)),
             HostButtons.read(c, EmbedContract.CONFIG_CARD_BUTTONS),
             HostButtons.read(c, EmbedContract.CONFIG_PANEL_BUTTONS));
+    }
+
+    /** The host's language (BCP 47), or the system's when it sends none. */
+    static String languageTag(Bundle config) {
+        String system = Locale.getDefault().toLanguageTag();
+        return config == null ? system : config.getString(EmbedContract.CONFIG_LOCALE, system);
     }
 
     /** The same sizes and accent, white on near black: the panel stays dark whatever the host's theme. */

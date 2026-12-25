@@ -89,8 +89,8 @@ final class Feed {
 
     private final File cacheDir;
     private final String clientVersion;
-    private final String hl;
-    private final String gl;
+    /** The language of the replies. The country is left out of every request: YouTube takes the network's. */
+    private volatile String hl;
     private final TokenSource tokens;
     private final Transport transport;
     private final Clock clock;
@@ -100,15 +100,29 @@ final class Feed {
     /** The suggestions read last, in memory only. */
     private volatile Related lastRelated;
 
-    Feed(File cacheDir, String clientVersion, String hl, String gl, TokenSource tokens, Transport transport,
+    Feed(File cacheDir, String clientVersion, String languageTag, TokenSource tokens, Transport transport,
          Clock clock) {
         this.cacheDir = cacheDir;
         this.clientVersion = clientVersion;
-        this.hl = hl;
-        this.gl = gl;
+        this.hl = language(languageTag);
         this.tokens = tokens;
         this.transport = transport;
         this.clock = clock;
+    }
+
+    /** Replies from now on are in the language of [tag] (BCP 47); a list kept in another one is not used again. */
+    void setLanguage(String tag) {
+        String language = language(tag);
+        if (!language.equals(hl)) {
+            hl = language;
+            lastRelated = null;
+        }
+    }
+
+    /** The language of a BCP 47 [tag], English when it has none. */
+    static String language(String tag) {
+        String language = tag == null ? "" : tag.split("[-_,]", 2)[0];
+        return language.isEmpty() || language.equals("und") ? "en" : language;
     }
 
     /** The first page of [browseId]: from the cache when it is under 15 minutes old and not [force]d. */
@@ -282,7 +296,7 @@ final class Feed {
     }
 
     private List<String> suggestOnce(String query, String token) throws FeedError {
-        Response response = send(SUGGEST_URL + encode(query) + "&hl=" + hl + "&gl=" + gl, null, token);
+        Response response = send(SUGGEST_URL + encode(query) + "&hl=" + hl, null, token);
         if (response.code == 401 || response.code == 403) {
             return Collections.emptyList();
         }
@@ -384,7 +398,7 @@ final class Feed {
     }
 
     private byte[] body(JSONObject client, String[] key) throws JSONException {
-        client.put("hl", hl).put("gl", gl);
+        client.put("hl", hl);
         return new JSONObject()
             .put("context", new JSONObject().put("client", client))
             .put(key[0], key[1])
@@ -415,6 +429,9 @@ final class Feed {
         }
         try {
             JSONObject root = new JSONObject(readText(file));
+            if (!hl.equals(root.optString("hl"))) {
+                return null;
+            }
             JSONArray array = root.getJSONArray("videos");
             List<FeedVideo> videos = new ArrayList<>();
             for (int i = 0; i < array.length(); i++) {
@@ -455,6 +472,7 @@ final class Feed {
             }
             JSONObject root = new JSONObject()
                 .put("time", clock.now())
+                .put("hl", hl)
                 .put("next", page.continuation == null ? JSONObject.NULL : page.continuation)
                 .put("videos", array);
             File file = cacheFile(browseId);

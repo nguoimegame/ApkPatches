@@ -55,7 +55,7 @@ public class FeedRelatedTest {
             headers.add(sent);
             return reply;
         };
-        feed = new Feed(tmp.newFolder("cache"), "21.35.448", "vi", "VN", noToken, transport, () -> 1L);
+        feed = new Feed(tmp.newFolder("cache"), "21.35.448", "vi", noToken, transport, () -> 1L);
     }
 
     @Test
@@ -78,7 +78,7 @@ public class FeedRelatedTest {
         JSONObject client = bodies.get(0).getJSONObject("context").getJSONObject("client");
         assertEquals("MWEB", client.getString("clientName"));
         assertEquals("vi", client.getString("hl"));
-        assertEquals("VN", client.getString("gl"));
+        assertFalse("the network says the country", client.has("gl"));
         assertFalse(headers.get(0).containsKey("Authorization"));
     }
 

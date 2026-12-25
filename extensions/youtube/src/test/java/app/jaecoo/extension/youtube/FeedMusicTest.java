@@ -62,7 +62,7 @@ public class FeedMusicTest {
             }
             return answer;
         };
-        feed = new Feed(tmp.newFolder("cache"), "21.35.448", "vi", "VN", noToken, transport, () -> now);
+        feed = new Feed(tmp.newFolder("cache"), "21.35.448", "vi", noToken, transport, () -> now);
     }
 
     private String resource(String name) throws IOException {
@@ -99,7 +99,7 @@ public class FeedMusicTest {
         for (int i = 0; i < 2; i++) {
             JSONObject client = bodies.get(i).getJSONObject("context").getJSONObject("client");
             assertEquals("MWEB", client.getString("clientName"));
-            assertEquals("VN", client.getString("gl"));
+            assertFalse("the network says the country", client.has("gl"));
             assertFalse(headers.get(i).containsKey("Authorization"));
         }
     }

@@ -1,6 +1,7 @@
 package app.jaecoo.extension.youtube;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -68,7 +69,7 @@ public class FeedRetryTest {
     }
 
     private Feed feed() {
-        return new Feed(cacheDir, "21.35.448", "vi", "VN", tokens, transport, () -> now);
+        return new Feed(cacheDir, "21.35.448", "vi", tokens, transport, () -> now);
     }
 
     @Test
@@ -174,7 +175,7 @@ public class FeedRetryTest {
 
     @Test
     public void notSignedInTokenIsReportedAsIs() {
-        Feed f = new Feed(cacheDir, "21.35.448", "vi", "VN", new Feed.TokenSource() {
+        Feed f = new Feed(cacheDir, "21.35.448", "vi", new Feed.TokenSource() {
             @Override
             public String token() throws FeedError {
                 throw new FeedError(EmbedContract.ERROR_NOT_SIGNED_IN);
@@ -226,6 +227,7 @@ public class FeedRetryTest {
         assertTrue(feed().suggestions("nhạc & rock").isEmpty());
         assertEquals(1, urls.size());
         assertTrue(urls.get(0), urls.get(0).contains("&q=nh%E1%BA%A1c+%26+rock&hl=vi"));
+        assertFalse(urls.get(0), urls.get(0).contains("gl="));
         assertTrue(invalidated.isEmpty());
     }
 
@@ -253,5 +255,38 @@ public class FeedRetryTest {
             }
         }
         assertEquals(java.util.Arrays.asList("a"), feed.lastSearchHistory());
+    }
+
+    @Test
+    public void theHostsLanguageIsAskedForFromThenOn() throws Exception {
+        Feed f = feed();
+        replies.add(history());
+        f.setLanguage("fr-FR");
+        f.suggestions("rock");
+        assertTrue(urls.get(0), urls.get(0).endsWith("&hl=fr"));
+    }
+
+    @Test
+    public void aListInAnotherLanguageIsNotReadFromTheCache() throws Exception {
+        Feed f = feed();
+        replies.add(new Feed.Response(200, home));
+        replies.add(new Feed.Response(200, home));
+        f.load(Feed.HOME, false);
+        f.load(Feed.HOME, false);
+        assertEquals(1, urls.size());
+        f.setLanguage("en");
+        f.load(Feed.HOME, false);
+        assertEquals(2, urls.size());
+    }
+
+    @Test
+    public void theLanguageIsTheTagsFirstPart() {
+        assertEquals("vi", Feed.language("vi-VN"));
+        assertEquals("vi", Feed.language("vi"));
+        assertEquals("zh", Feed.language("zh-Hant-TW"));
+        assertEquals("id", Feed.language("id-ID"));
+        assertEquals("en", Feed.language("und"));
+        assertEquals("en", Feed.language(""));
+        assertEquals("en", Feed.language(null));
     }
 }
