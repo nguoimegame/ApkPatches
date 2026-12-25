@@ -242,6 +242,7 @@ jobs:
             echo "### Kiểm tra tĩnh tự động"
             echo "- \`Vietmap navinfo\`: đã gắn \`VietmapTap.onCall\` vào \`MainActivity.onMethodCall\` và thêm \`<queries>\` cho \`com.example.jaecooapp\`"
             echo "- \`Vietmap car app host\`: đã gắn \`ProjectionGate.allowedHost\` vào \`CarAppBinder\` để JaecooApp chiếu bản đồ vào card JLauncher"
+            echo "- \`Vietmap unfiltered alerts\`: từ 3.5.0, gửi mọi cảnh báo sang JaecooApp, không theo bộ lọc từng loại của Vietmap (\`libapp.so\`)"
             echo ""
             echo "> **Lưu ý:** Đây là bản build tự động (**Pre-release**), **chưa thử thực tế trên xe**."
           } > "$NOTES"

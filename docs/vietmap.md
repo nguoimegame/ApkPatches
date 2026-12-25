@@ -120,6 +120,20 @@ APK ra là một file (không phải xapk). Cài qua JaecooApp (Cài từ điệ
 nhật nên gỡ Vietmap trước (mất đăng nhập): 2026-11-02 bản cũ cài đè lên bản vá trước làm Vietmap tự đóng trên xe.
 **Chưa biết** cài một APK ghép đè lên bản cài split cũ trên xe có ổn không.
 
+## Bộ lọc cảnh báo từ 3.5.0
+
+Từ 3.5.0, phần Dart (`libapp.so`) lọc danh sách trước khi gọi `updateUpcommingAlerts`: loại cảnh báo bị tắt, để
+"Chỉ âm cảnh báo" hoặc còn xa hơn ngưỡng (mặc định 400 m) không tới được `VietmapTap`. Bản 3.4.4 không lọc.
+
+Bản vá `Vietmap unfiltered alerts` (`VietmapAlertFilterPatch.kt`) đổi một lệnh trong closure của `where` để luôn trả
+`true`. Nó tìm theo mẫu 75 lệnh (chỉ bỏ ngỏ đích của `bl` ra ngoài), không theo địa chỉ. Từ 3.5.0 mà không thấy mẫu thì
+**vá lỗi, không phát hành**: phải dò lại hàm lọc (blutter + `llvm-objdump`) rồi sửa `FILTER_PATTERN`.
+
+- Cửa sổ nổi của Vietmap cũng hiện mọi cảnh báo; bản đồ và giọng đọc trong Vietmap vẫn theo cài đặt.
+- Phần kiểm quyền của tài khoản (`enableSpeedLimit`, `enableWarning`, `enableRouting`, `enableSearchPoi`) đứng trước bộ
+  lọc và được giữ nguyên: tài khoản thiếu quyền thì danh sách vẫn rỗng.
+- Chỉ vá `arm64-v8a`. Chưa kiểm trên xe; emulator x86 không chạy được bản arm64.
+
 ## Kiểm tra trên xe
 
 ```bash
