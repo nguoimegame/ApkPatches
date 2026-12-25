@@ -1,0 +1,7 @@
+{"contents":{"singleColumnWatchNextResults":{"results":{"results":{"contents":[
+{"itemSectionRenderer":{"contents":[{"videoWithContextRenderer":{"videoId":"RRRRRRRRRR1","headline":{"runs":[{"text":"Suggestion, not in the chart"}]},"lengthText":{"runs":[{"text":"1:00"}]}}}]}}]}},
+"playlist":{"playlist":{"playlistId":"PLtop100videos","contents":[
+ {"playlistPanelVideoRenderer":{"videoId":"CCCCCCCCCC1","title":{"runs":[{"text":"Chart one"}]},"shortBylineText":{"runs":[{"text":"Artist C"}]},"lengthText":{"runs":[{"text":"4:56"}]},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/c1.jpg","width":320,"height":180}]}}},
+ {"playlistPanelVideoRenderer":{"videoId":"NNNNNNNNNN2","title":{"runs":[{"text":"New two"}]},"lengthText":{"runs":[{"text":"3:26"}]}}},
+ {"playlistPanelVideoRenderer":{"videoId":"XXXXXXXXXX1","title":{"runs":[{"text":"[Private video]"}]}}},
+ {"playlistPanelVideoRenderer":{"videoId":"CCCCCCCCCC2","title":{"runs":[{"text":"Chart two"}]},"lengthText":{"runs":[{"text":"3:00"}]}}}]}}}}}

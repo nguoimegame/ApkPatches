@@ -28,7 +28,7 @@ import java.util.concurrent.ExecutorService;
 
 /**
  * The video lists of one surface: the tabs (suggestions for the playing video while there is one, home,
- * subscriptions), refresh, and the videos as rows (the card) or as a grid (the panel), with paging, sign-in and errors. Lists load on the loader thread both surfaces share. Main thread
+ * subscriptions, music), refresh, and the videos as rows (the card) or as a grid (the panel), with paging, sign-in and errors. Lists load on the loader thread both surfaces share. Main thread
  * only.
  */
 final class BrowsePane {
@@ -50,7 +50,7 @@ final class BrowsePane {
 
     /** Suggestions for the playing video: not a list of the account, see {@link Feed#related}. */
     private static final String RELATED = "related";
-    private static final String[] TABS = {RELATED, Feed.HOME, Feed.SUBSCRIPTIONS};
+    private static final String[] TABS = {RELATED, Feed.HOME, Feed.SUBSCRIPTIONS, Feed.MUSIC};
     private static final int RELATED_TAB = 0;
     private static final int HOME_TAB = 1;
     private static final int LOAD_MORE_BEFORE_END = 4;
@@ -117,7 +117,7 @@ final class BrowsePane {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, theme.dp(grid ? 8 : 2));
         String[] tabNames = {theme.t("Gợi ý", "Suggested"), theme.t("Trang chủ", "Home"),
-            theme.t("Kênh đăng ký", "Subscriptions")};
+            theme.t("Kênh đăng ký", "Subscriptions"), theme.t("Âm nhạc", "Music")};
         LinearLayout tabs = new LinearLayout(context);
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
@@ -346,7 +346,7 @@ final class BrowsePane {
         styleTabs();
         adapter.set(new ArrayList<>());
         continuation = null;
-        list.setSelection(0);
+        toTop();
         message.setVisibility(View.GONE);
         load(true);
     }
@@ -359,9 +359,17 @@ final class BrowsePane {
         FeedPage cached = tab == RELATED_TAB ? feed.cachedRelated(playingId) : feed.cached(TABS[tab]);
         adapter.set(cached == null ? new ArrayList<>() : cached.videos);
         continuation = cached == null ? null : cached.continuation;
-        list.setSelection(0);
+        toTop();
         message.setVisibility(View.GONE);
         load(false);
+    }
+
+    /**
+     * The next layout starts at the first video. setSelection(0) is lost when the videos change once more before that
+     * layout (a kept answer, or a hidden list): the grid then restores the old list's scroll.
+     */
+    private void toTop() {
+        list.setAdapter(adapter);
     }
 
     private void load(boolean force) {

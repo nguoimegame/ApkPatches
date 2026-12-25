@@ -1,0 +1,10 @@
+{"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+{"shelfRenderer":{"title":{"runs":[{"text":"Hits"}]},"content":{"compactStationRenderer":{"title":{"simpleText":"Hits of 2026"},"navigationEndpoint":{"watchPlaylistEndpoint":{"playlistId":"RDCLAKstation"}}}}}},
+{"shelfRenderer":{"title":{"runs":[{"text":"Charts"}]},"content":{"verticalListRenderer":{"items":[
+ {"compactPlaylistRenderer":{"playlistId":"PLtop100videos","title":{"runs":[{"text":"Top 100 music videos"}]}}},
+ {"compactPlaylistRenderer":{"playlistId":"PLtop100songs","title":{"runs":[{"text":"Top 100 songs"}]}}}]}}}},
+{"shelfRenderer":{"title":{"runs":[{"text":"New Music Videos"}]},"content":{"verticalListRenderer":{"items":[
+ {"compactVideoRenderer":{"videoId":"NNNNNNNNNN1","title":{"runs":[{"text":"New one"}]},"longBylineText":{"runs":[{"text":"Artist N"}]},"lengthText":{"runs":[{"text":"4:10"}]},"publishedTimeText":{"runs":[{"text":"7 days ago"}]},"thumbnail":{"thumbnails":[{"url":"https://i.ytimg.com/n1.jpg","width":320,"height":180}]}}},
+ {"compactVideoRenderer":{"videoId":"NNNNNNNNNN2","title":{"runs":[{"text":"New two"}]},"longBylineText":{"runs":[{"text":"Artist N"}]},"lengthText":{"runs":[{"text":"3:26"}]}}}]}}}},
+{"itemSectionRenderer":{"contents":[{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"NOT_MUSIC"}}}}]}}
+]}}}}]}}}

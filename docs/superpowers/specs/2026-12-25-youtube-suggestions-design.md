@@ -17,6 +17,14 @@ Ngày: 2026-12-25. Trạng thái: đã duyệt 2026-12-25 (cách B, "làm như a
 - **Tiếp theo** (nút, phím vô lăng, hoặc hết video): phát gợi ý đầu tiên chưa phát trong phiên này.
 - **Video trước**: về video vừa phát trước đó. Bấm tiếp theo sau khi lùi thì đi lại đúng đường cũ.
 
+## Tab Âm nhạc (người dùng yêu cầu thêm, 2026-12-25)
+
+- Tab **Âm nhạc** đứng cuối, luôn hiện, không cần đăng nhập, có trên thẻ, panel và màn chia đôi.
+- Nội dung: MV mới của trang Âm nhạc YouTube, rồi tới bảng xếp hạng đầu tiên trang đó liệt kê (100 video nhạc hàng đầu của nước theo ngôn ngữ máy), bỏ bài trùng.
+- Hai yêu cầu MWEB không token: `browse` kênh Âm nhạc và `next` với `playlistId`. `browse` danh sách phát chỉ trả 20 bài mỗi trang (`lockupViewModel`); client ANDROID nặng gấp 10.
+- Lưu 15 phút như các tab khác. Không tải được bảng xếp hạng thì vẫn hiện MV mới, không lưu.
+- Bấm một bài rồi tiếp theo: vẫn theo gợi ý của YouTube (cách B).
+
 ## Phần tôi tự quyết
 
 - Bỏ qua video đã phát trong phiên, để hai video không gợi ý lẫn nhau mãi.

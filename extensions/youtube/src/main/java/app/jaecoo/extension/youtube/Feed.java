@@ -11,9 +11,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -22,21 +24,25 @@ import org.json.JSONObject;
  * The signed-in lists of the card: home and subscriptions, read from innertube {@code browse}
  * (ANDROID client) with the account's OAuth token. The first page of each list is cached on disk
  * (parsed videos only, never the raw response) and answers for 15 minutes. Blocking: call off the
- * main thread. Logs nothing about titles or tokens. The suggestions for a video ({@link #related}) are asked for
- * without the account.
+ * main thread. Logs nothing about titles or tokens. The suggestions for a video ({@link #related}) and the
+ * {@link #MUSIC} list are asked for without the account.
  */
 final class Feed {
 
     static final String HOME = "FEwhat_to_watch";
     static final String SUBSCRIPTIONS = "FEsubscriptions";
+    /** New music videos and the country's chart: not an innertube page, see {@link #music}. */
+    static final String MUSIC = "music";
+    /** YouTube's own Music channel. */
+    private static final String MUSIC_CHANNEL = "UC-9-kyTW8ZkZNDHQJ6FgpwQ";
 
     static final long CACHE_MS = 15 * 60_000L;
     private static final String URL = "https://youtubei.googleapis.com/youtubei/v1/browse?prettyPrint=false";
     private static final String SEARCH_URL = "https://youtubei.googleapis.com/youtubei/v1/search?prettyPrint=false";
     private static final String NEXT_URL = "https://youtubei.googleapis.com/youtubei/v1/next?prettyPrint=false";
     /**
-     * The client the suggestions are asked as: its reply is some 25 times smaller than the ANDROID client's and lists
-     * plain video renderers. It takes no OAuth token.
+     * The client the suggestions and music are asked as: its reply is some 10 to 25 times smaller than the ANDROID
+     * client's and lists plain video renderers. It takes no OAuth token.
      */
     private static final String MOBILE_WEB = "MWEB";
     private static final String MOBILE_WEB_VERSION = "2.20261201.00.00";
@@ -113,8 +119,45 @@ final class Feed {
                 return cached.page;
             }
         }
+        if (MUSIC.equals(browseId)) {
+            return music();
+        }
         FeedPage page = request(URL, browseKey(browseId));
         writeCache(browseId, page);
+        return page;
+    }
+
+    /**
+     * The new videos of YouTube's Music page, then the first chart it lists: the country's 100 top music videos of the
+     * day. Without the chart the new videos do, but are not cached, so the next opening asks again.
+     */
+    private FeedPage music() throws FeedError {
+        JSONObject channel = askMobileWeb(URL, browseKey(MUSIC_CHANNEL));
+        List<FeedVideo> videos = new ArrayList<>(FeedParser.parse(channel).videos);
+        String chart = FeedParser.firstPlaylist(channel);
+        boolean whole = true;
+        if (chart != null) {
+            try {
+                Set<String> seen = new HashSet<>();
+                for (FeedVideo v : videos) {
+                    seen.add(v.videoId);
+                }
+                for (FeedVideo v : FeedParser.playlist(askMobileWeb(NEXT_URL, new String[] {"playlistId", chart}))) {
+                    if (seen.add(v.videoId)) {
+                        videos.add(v);
+                    }
+                }
+            } catch (FeedError e) {
+                if (videos.isEmpty()) {
+                    throw e;
+                }
+                whole = false;
+            }
+        }
+        FeedPage page = new FeedPage(videos, null);
+        if (whole) {
+            writeCache(MUSIC, page);
+        }
         return page;
     }
 
@@ -142,21 +185,26 @@ final class Feed {
         if (kept != null) {
             return kept;
         }
+        List<FeedVideo> videos = new ArrayList<>();
+        for (FeedVideo v : FeedParser.parse(askMobileWeb(NEXT_URL, new String[] {"videoId", videoId})).videos) {
+            if (!v.videoId.equals(videoId)) {
+                videos.add(v);
+            }
+        }
+        // The reply's continuation is not only the suggestions' (comments have one too): one page is enough.
+        FeedPage page = new FeedPage(videos, null);
+        lastRelated = new Related(videoId, page);
+        return page;
+    }
+
+    /** The reply to an anonymous mobile browser; whatever goes wrong is a network error. */
+    private JSONObject askMobileWeb(String url, String[] key) throws FeedError {
         try {
-            Response response = send(NEXT_URL, mobileWebBody(videoId), null);
+            Response response = send(url, mobileWebBody(key), null);
             if (response.code != 200) {
                 throw new FeedError(EmbedContract.ERROR_NETWORK);
             }
-            List<FeedVideo> videos = new ArrayList<>();
-            for (FeedVideo v : FeedParser.parse(new JSONObject(response.text())).videos) {
-                if (!v.videoId.equals(videoId)) {
-                    videos.add(v);
-                }
-            }
-            // The reply's continuation is not only the suggestions' (comments have one too): one page is enough.
-            FeedPage page = new FeedPage(videos, null);
-            lastRelated = new Related(videoId, page);
-            return page;
+            return new JSONObject(response.text());
         } catch (FeedError e) {
             throw e;
         } catch (Throwable t) {
@@ -329,10 +377,10 @@ final class Feed {
         }
     }
 
-    private byte[] mobileWebBody(String videoId) throws JSONException {
+    private byte[] mobileWebBody(String[] key) throws JSONException {
         return body(new JSONObject()
             .put("clientName", MOBILE_WEB)
-            .put("clientVersion", MOBILE_WEB_VERSION), new String[] {"videoId", videoId});
+            .put("clientVersion", MOBILE_WEB_VERSION), key);
     }
 
     private byte[] body(JSONObject client, String[] key) throws JSONException {

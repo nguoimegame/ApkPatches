@@ -24,6 +24,55 @@ final class FeedParser {
         return new FeedPage(walk.videos, next);
     }
 
+    /** The videos of a playlist as {@code next} lists them, without the suggestions beside it. */
+    static List<FeedVideo> playlist(JSONObject response) {
+        List<FeedVideo> out = new ArrayList<>();
+        for (JSONObject renderer : renderers(response, "playlistPanelVideoRenderer")) {
+            FeedVideo video = video(renderer);
+            if (video != null) {
+                out.add(video);
+            }
+        }
+        return out;
+    }
+
+    /** The id of the first playlist card of a page (mixes are not such cards), or null. */
+    static String firstPlaylist(JSONObject response) {
+        for (JSONObject renderer : renderers(response, "compactPlaylistRenderer")) {
+            String id = renderer.optString("playlistId");
+            if (!id.isEmpty()) {
+                return id;
+            }
+        }
+        return null;
+    }
+
+    private static List<JSONObject> renderers(Object node, String name) {
+        List<JSONObject> out = new ArrayList<>();
+        collect(node, name, out);
+        return out;
+    }
+
+    private static void collect(Object node, String name, List<JSONObject> out) {
+        if (node instanceof JSONArray) {
+            JSONArray array = (JSONArray) node;
+            for (int i = 0; i < array.length(); i++) {
+                collect(array.opt(i), name, out);
+            }
+        } else if (node instanceof JSONObject) {
+            JSONObject object = (JSONObject) node;
+            JSONObject renderer = object.optJSONObject(name);
+            if (renderer != null) {
+                out.add(renderer);
+                return;
+            }
+            Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                collect(object.opt(keys.next()), name, out);
+            }
+        }
+    }
+
     private static final class Walk {
         final List<FeedVideo> videos = new ArrayList<>();
         String nextToken;
