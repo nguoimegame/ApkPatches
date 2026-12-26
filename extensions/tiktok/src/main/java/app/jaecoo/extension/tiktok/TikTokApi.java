@@ -3,13 +3,15 @@ package app.jaecoo.extension.tiktok;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * TikTok Lite 40.4.25's own "For You" request, reached by reflection: its classes are unpacked at run time, so the
- * extension cannot link to them. Obfuscated names belong to this one version; when one is missing every call throws
- * {@link Unsupported}. Blocking: call off the main thread.
+ * TikTok Lite's own "For You" request, reached by reflection: its classes are unpacked at run time, so the extension
+ * cannot link to them. The obfuscated names belong to one version and live in {@link TikTokNames}, which
+ * tools/tiktok_names.py writes for each release after checking everything else read by name here; when one is missing
+ * every call throws {@link Unsupported}. Blocking: call off the main thread.
  */
 final class TikTokApi {
 
@@ -63,18 +65,20 @@ final class TikTokApi {
     Page load(boolean more, long cursor) throws Unsupported, IOException, InterruptedException {
         try {
             Object task = request(more, cursor);
-            Method done = task.getClass().getMethod("L");
+            Method getError = getter(task.getClass(), Exception.class);
+            Method getResult = getter(task.getClass(), Object.class);
             long end = System.nanoTime() + TIMEOUT_MS * 1_000_000;
-            while (!(Boolean) done.invoke(task)) {
+            Object result = getResult.invoke(task);
+            while (result == null) {
+                Object error = getError.invoke(task);
+                if (error != null) {
+                    throw new IOException("feed failed: " + error.getClass().getSimpleName());
+                }
                 if (System.nanoTime() > end) {
                     throw new IOException("feed timed out");
                 }
                 Thread.sleep(POLL_MS);
-            }
-            Object error = task.getClass().getMethod("LCC").invoke(task);
-            Object result = task.getClass().getMethod("LC").invoke(task);
-            if (error != null || result == null) {
-                throw new IOException("feed failed: " + (error == null ? "no answer" : error.getClass().getSimpleName()));
+                result = getResult.invoke(task);
             }
             int status = (Integer) get(result, "status_code");
             if (status != 0) {
@@ -86,24 +90,35 @@ final class TikTokApi {
         }
     }
 
+    /** The task class's only no-argument method that returns [type]: its names change, its types do not. */
+    static Method getter(Class<?> task, Class<?> type) throws NoSuchMethodException {
+        for (Method m : task.getDeclaredMethods()) {
+            if (m.getReturnType() == type && m.getParameterTypes().length == 0 && !Modifier.isStatic(m.getModifiers())) {
+                m.setAccessible(true);
+                return m;
+            }
+        }
+        throw new NoSuchMethodException("task " + type.getSimpleName());
+    }
+
     private Object request(boolean more, long cursor) throws ReflectiveOperationException {
         Class<?> api = loader.loadClass("dom.ss.android.ugc.aweme.feed.model.network.FeedApi");
-        Class<?> params = loader.loadClass("Z.0Yo");
+        Class<?> params = loader.loadClass(TikTokNames.PARAMS);
         Object p = params.getConstructor(int.class, int.class, long.class, int.class)
             .newInstance(more ? PULL_MORE : PULL_FIRST, SOURCE_FOR_YOU, 0L, DEFAULT_CURSORS);
         if (more) {
-            Field max = params.getDeclaredField("LC");
+            Field max = params.getDeclaredField(TikTokNames.PARAMS_MAX_CURSOR);
             max.setAccessible(true);
             max.setLong(p, cursor);
         }
         Object feedApi = null;
-        for (Method m : loader.loadClass("Z.0ZT").getDeclaredMethods()) {
+        for (Method m : loader.loadClass(TikTokNames.API_FACTORY).getDeclaredMethods()) {
             if (m.getReturnType() == api && m.getParameterTypes().length == 0) {
                 m.setAccessible(true);
                 feedApi = m.invoke(null);
             }
         }
-        for (Method m : loader.loadClass("Z.0ZJ").getDeclaredMethods()) {
+        for (Method m : loader.loadClass(TikTokNames.REQUEST).getDeclaredMethods()) {
             Class<?>[] types = m.getParameterTypes();
             if (types.length == 2 && types[0] == api && types[1] == params) {
                 m.setAccessible(true);

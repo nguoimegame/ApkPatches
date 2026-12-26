@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock as mock
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1416,6 +1417,76 @@ class YouTubeUpstreamTest(unittest.TestCase):
             required = upstream.YOUTUBE_REQUIRED_METHODS if kind == 'method' else upstream.YOUTUBE_REQUIRED_FIELDS
             self.assertTrue(any(r.startswith(prefix) for r in required), prefix)
         self.assertNotIn('getDeclaredConstructor', code)
+
+
+class TikTokUpstreamTest(unittest.TestCase):
+    @staticmethod
+    def page(*codes, base='https://sf16-sg.tiktokcdn.com/obj/eden-sg/x_y/z'):
+        # The page escapes slashes inside its JSON.
+        links = ','.join('{"apkLink":"%s"}' % f'{base}/mini-apk/{c}/TikTok-Lite.apk'.replace('/', '\\u002F')
+                         for c in codes)
+        return '<script>{"pageInfo":[' + links + ']}</script>'
+
+    def test_newest_version_on_the_page_wins(self):
+        meta = upstream.tiktok_check_meta(self.page(390521, 400425, 400423), revision=2)
+        self.assertEqual(meta['version_name'], '40.4.25')
+        self.assertEqual(meta['release_tag'], 'tiktok-40.4.25-r2')
+        self.assertEqual(meta['out_filename'], 'TikTok_Lite_40.4.25-r2-jaecoo-patched.apk')
+        self.assertEqual(meta['download_url'],
+                         'https://sf16-sg.tiktokcdn.com/obj/eden-sg/x_y/z/mini-apk/400425/TikTok-Lite.apk')
+
+    def test_page_without_links_or_with_foreign_links_fails(self):
+        for html in ('<html></html>', self.page(410001, base='https://tiktokcdn.com.evil.example/a')):
+            with self.assertRaises(ValueError):
+                upstream.tiktok_check_meta(html, revision=1)
+
+    def check(self, html, *args):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, 'meta.json')
+            with mock.patch.object(upstream, 'fetch_text', return_value=html):
+                self.assertEqual(upstream.main(['check', '--app', 'tiktok', '--json-out', out, *args]), 0)
+            with open(out, encoding='utf-8') as f:
+                return json.load(f)['has_update']
+
+    def test_check_builds_new_versions_and_revisions_only(self):
+        rev = upstream.read_revision(upstream.TIKTOK_REVISION_FILE)
+        html = self.page(400425)
+        self.assertTrue(self.check(html))
+        self.assertTrue(self.check(html, '--known-tag', f'tiktok-40.4.23-r{rev}'))
+        self.assertTrue(self.check(html, '--known-tag', f'tiktok-40.4.25-r{rev + 1}'))
+        self.assertFalse(self.check(html, '--known-tag', f'tiktok-40.4.25-r{rev}'))
+
+    def test_check_never_goes_back_to_an_older_version(self):
+        html = self.page(400425)
+        self.assertFalse(self.check(html, '--known-tag', 'tiktok-41.0.1-r1'))
+        self.assertTrue(self.check(html, '--known-tag', 'tiktok-41.0.1-r1', '--force'))
+
+    def test_verify_dex_wants_the_service_and_the_names(self):
+        service = 'L' + upstream.TIKTOK_EMBED_SERVICE.replace('.', '/') + ';'
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, 'a.apk')
+            _build_members_apk(apk, [service], [], [service + '->LC:I'])
+            self.assertEqual(upstream.verify_tiktok_dex(apk, ['LC']), [])
+            self.assertEqual(len(upstream.verify_tiktok_dex(apk, ['LC', 'Z.0ZT'])), 1)
+            _build_members_apk(apk, ['LOther;'], [], ['LOther;->LC:I'])
+            self.assertIn(service, upstream.verify_tiktok_dex(apk, ['LC'])[0])
+
+    def test_store_entry_is_added_once_from_the_template(self):
+        template = os.path.join(HERE, 'store', 'tiktok-lite.json')
+        with tempfile.TemporaryDirectory() as tmp:
+            apps = os.path.join(tmp, 'apps.json')
+            with open(apps, 'w', encoding='utf-8') as f:
+                json.dump([{'id': 'waze', 'version': '1'}], f)
+            for version in ('40.4.25.1', '41.0.1.1'):
+                upstream.update_apps_json(apps, 'tiktok-lite', version, 'https://file.japp.cloud/t.apk', 1048576,
+                                          'ab' * 32, template=template)
+            with open(apps, encoding='utf-8') as f:
+                waze, tiktok = json.load(f)
+            self.assertEqual(waze, {'id': 'waze', 'version': '1'})
+            self.assertEqual(tiktok['packageName'], upstream.TIKTOK_PACKAGE)
+            self.assertEqual((tiktok['version'], tiktok['fileSize']), ('41.0.1.1', '1.00 MB'))
+            with self.assertRaises(ValueError):
+                upstream.update_apps_json(apps, 'other', '1', 'https://x/t.apk', 1, 'ab' * 32, template=template)
 
 
 if __name__ == '__main__':

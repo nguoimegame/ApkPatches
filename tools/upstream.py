@@ -6,6 +6,7 @@ Supports:
   - Google Maps (`--app gmaps`, APKPure APK redirect endpoint)
   - VIETMAP LIVE (`--app vietmap`, APKPure XAPK redirect endpoint)
   - YouTube Morphe (`--app youtube`, vanced.to `morphe-youtube`, an APK already patched by Morphe)
+  - TikTok Lite (`--app tiktok`, the links on TikTok's own https://www.tiktok.com/miniapk/download page)
 
 Subcommands:
   python -I -X utf8 tools/upstream.py check --app waze [--known-id <id>] [--github-output <file>]
@@ -13,12 +14,15 @@ Subcommands:
   python -I -X utf8 tools/upstream.py check --app gmaps [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app vietmap [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py check --app youtube [--known-tag <tag>] [--github-output <file>]
+  python -I -X utf8 tools/upstream.py check --app tiktok [--known-tag <tag>] [--github-output <file>]
   python -I -X utf8 tools/upstream.py download --url <url> [--fallback-url <url>] --sha256 <hex> --out <apk>
   python -I -X utf8 tools/upstream.py verify-waze <patched.apk> [--expect-cert ad0c2d82]
   python -I -X utf8 tools/upstream.py verify-chatgpt <patched.xapk> [--expect-cert ad891c27]
   python -I -X utf8 tools/upstream.py verify-gmaps <patched.apk> [--expect-cert 69c93cdd]
   python -I -X utf8 tools/upstream.py verify-vietmap <patched.apk> [--expect-cert 7a11cf3d]
   python -I -X utf8 tools/upstream.py verify-youtube <patched.apk> [--expect-cert ad0c2d82]
+  python -I -X utf8 tools/upstream.py verify-tiktok-upstream <original.apk> --version 40.4.25
+  python -I -X utf8 tools/upstream.py verify-tiktok <patched.apk> --version 40.4.25 [--expect-cert ad0c2d82]
 """
 import argparse
 import base64
@@ -108,6 +112,15 @@ YOUTUBE_REQUIRED_FIELDS = (
     # the download clients MorpheStreams falls back to when the primary stream is refused (403)
     'Lapp/morphe/extension/shared/patches/BaseInAppDownloadsPatch;->DOWNLOAD_CLIENTS:',
 )
+TIKTOK_PAGE_URL = 'https://www.tiktok.com/miniapk/download'
+TIKTOK_PACKAGE = 'com.zhiliaoapp.musically.go'
+TIKTOK_EXPECTED_MIN_SDK = 29
+# TikTok's own signing certificate: the page gives no checksum, so this is what proves a download is genuine.
+TIKTOK_UPSTREAM_CERT = 'd7811ec4166fea6cc720ba66699dc84b584ac9e6986613a76d4e43d8cbe32b27'
+TIKTOK_EMBED_SERVICE = 'app.jaecoo.extension.tiktok.TikTokEmbedService'
+# The page only lists the APKs for a phone browser.
+TIKTOK_PAGE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
+_TIKTOK_LINK_RE = re.compile(r'https://[a-z0-9.-]+\.tiktokcdn\.com/[A-Za-z0-9_./-]*/mini-apk/(\d{6})/TikTok-Lite\.apk')
 VIBRATOR_CALL_PREFIX = 'Landroid/os/Vibrator;->'
 SAFE_VIBRATOR_CLASS = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;'
 SAFE_VIBRATOR_CALL_PREFIX = 'Lapp/jaecoo/extension/chatgpt/SafeVibrator;->'
@@ -396,11 +409,11 @@ def parse_apkpure_redirect(
     }
 
 
-def fetch_text(url, timeout=30, retries=3):
+def fetch_text(url, timeout=30, retries=3, user_agent=USER_AGENT):
     last_err = None
     for attempt in range(retries):
         req = urllib.request.Request(url, headers={
-            'User-Agent': USER_AGENT,
+            'User-Agent': user_agent,
             'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
         })
         try:
@@ -799,6 +812,137 @@ def youtube_check_meta(resolved, revision=None):
     }
 
 
+TIKTOK_REVISION_FILE = os.path.join(HERE, '..', 'patches', 'src', 'main', 'resources', 'app', 'jaecoo', 'patches',
+                                    'tiktok', 'revision.txt')
+
+
+def tiktok_version(code):
+    """TikTok Lite's versionName for a versionCode: 400425 -> 40.4.25."""
+    return f'{code // 10000}.{code // 100 % 100}.{code % 100}'
+
+
+def tiktok_code_of_tag(tag):
+    """The versionCode a `tiktok-<version>-r<revision>` release was built from, or None."""
+    m = re.fullmatch(r'tiktok-(\d+)\.(\d+)\.(\d+)-r\d+', tag)
+    return int(m[1]) * 10000 + int(m[2]) * 100 + int(m[3]) if m else None
+
+
+def tiktok_check_meta(html, revision=None):
+    """`check` metadata for the newest TikTok Lite the download page links to (it lists a few versions)."""
+    links = {int(m[1]): m[0] for m in _TIKTOK_LINK_RE.finditer(html.replace('\\u002F', '/'))}
+    if not links:
+        raise ValueError('The TikTok Lite page lists no APK: it changed, or it is not served to this country')
+    code = max(links)
+    version = tiktok_version(code)
+    rev = read_revision(TIKTOK_REVISION_FILE) if revision is None else int(revision)
+    return {
+        'app': 'tiktok',
+        'package_name': TIKTOK_PACKAGE,
+        'version_name': version,
+        'version_code': code,
+        'version_slug': version,
+        'title': f'TikTok Lite {version}',
+        'build_id': str(code),
+        'build_name': f'TikTok-Lite.apk ({code})',
+        'download_url': links[code],
+        'fallback_url': '',
+        'sha256': '',
+        'apk_size_bytes': 0,
+        'revision': rev,
+        'release_tag': f'tiktok-{version}-r{rev}',
+        'out_filename': f'TikTok_Lite_{version}-r{rev}-jaecoo-patched.apk',
+    }
+
+
+def verify_tiktok_dex(apk_path, names):
+    """Confirm a patched TikTok Lite holds our service and was built with the obfuscated [names] of its version."""
+    service = 'L' + TIKTOK_EMBED_SERVICE.replace('.', '/') + ';'
+    with zipfile.ZipFile(apk_path) as zf:
+        dexes = [dex_mod.Dex(zf.read(n)) for n in sorted(zf.namelist()) if re.fullmatch(r'classes\d*\.dex', n)]
+    if not dexes:
+        return ['no classes*.dex found in APK']
+    classes = {d.t(struct.unpack_from('<I', d.b, d.cls_off + 32 * ci)[0]) for d in dexes for ci in range(d.cls_n)}
+    problems = [] if service in classes else [f'missing class {service}']
+    return problems + [f'the extension was built without the name {n}' for n in names
+                       if all(d.find_string(n) is None for d in dexes)]
+
+
+def read_tiktok_names(path):
+    """(version, names) from the TikTokNames.java that tools/tiktok_names.py wrote."""
+    with open(path, encoding='utf-8') as f:
+        found = dict(re.findall(r'static final String (\w+) = "([^"]+)";', f.read()))
+    version = found.pop('VERSION', '')
+    if not version or not found:
+        raise ValueError(f'{path} holds no TikTok names')
+    return version, sorted(found.values())
+
+
+def _apk_identity(apk):
+    """(package, versionCode, versionName, certificate SHA-256) of a signed APK."""
+    tools = pb._build_tools()
+    signer = os.path.join(tools, 'lib', 'apksigner.jar')
+    certs = pb._run([pb._java(), '-jar', signer, 'verify', '--print-certs', apk], 'apksigner verify')
+    digest_m = re.search(r'certificate SHA-256 digest: ([0-9a-f]+)', certs)
+    badging = pb._run([pb._exe(tools, 'aapt2'), 'dump', 'badging', apk], 'aapt2 badging')
+    pkg_m = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'", badging)
+    return (*(pkg_m.groups() if pkg_m else ('', '', '')), digest_m.group(1) if digest_m else '')
+
+
+def _cmd_verify_tiktok_upstream(args):
+    pkg, code, version, cert = _apk_identity(args.apk)
+    problems = []
+    if pkg != TIKTOK_PACKAGE:
+        problems.append(f'unexpected package {pkg!r}')
+    if version != args.version:
+        problems.append(f'version is {version!r} ({code}), the page said {args.version!r}')
+    if cert != TIKTOK_UPSTREAM_CERT:
+        problems.append(f'not signed by TikTok: certificate {cert or "missing"}')
+    for p in problems:
+        print(f'VERIFY ERROR: {p}', file=sys.stderr)
+    if not problems:
+        print(f'{pkg} {version} ({code}), signed by TikTok')
+    return 5 if problems else 0
+
+
+def _cmd_verify_tiktok(args):
+    import tiktok_names
+    names_version, names = read_tiktok_names(args.names or tiktok_names.NAMES_JAVA)
+    problems = verify_tiktok_dex(args.apk, names)
+    if names_version != args.version:
+        problems.append(f'TikTokNames.java is for {names_version}, not {args.version}')
+    pkg, code, version, cert = _apk_identity(args.apk)
+    expected_version = f'{args.version}.{read_revision(TIKTOK_REVISION_FILE)}'
+    if pkg != TIKTOK_PACKAGE:
+        problems.append(f'unexpected package {pkg!r}')
+    if version != expected_version:
+        problems.append(f'versionName is {version!r}, expected {expected_version!r}')
+    if args.expect_cert and not pb.cert_matches(cert, args.expect_cert):
+        problems.append(f'certificate SHA-256 {cert} does not match expected prefix {args.expect_cert}')
+    min_sdk = pb.read_min_sdk(pb._manifest_of(args.apk))
+    if min_sdk is None or min_sdk > TIKTOK_EXPECTED_MIN_SDK:
+        problems.append(f'minSdkVersion is {min_sdk} (expected <= {TIKTOK_EXPECTED_MIN_SDK})')
+    tree = pb._run([pb._exe(pb._build_tools(), 'aapt2'), 'dump', 'xmltree', args.apk, '--file', 'AndroidManifest.xml'],
+                   'aapt2 xmltree AndroidManifest.xml')
+    if f'{TIKTOK_EMBED_SERVICE}"' not in tree:
+        problems.append(f'AndroidManifest.xml does not declare {TIKTOK_EMBED_SERVICE}')
+    report = {
+        'patched_sha256': _file_sha256(args.apk),
+        'patched_size_bytes': os.path.getsize(args.apk),
+        'apk_package': pkg,
+        'apk_version_code': code,
+        'apk_version_name': version,
+        'min_sdk': min_sdk if min_sdk is not None else '',
+        'cert_sha256': cert,
+    }
+    _write_github_output(args.github_output, report)
+    _write_json(args.json_out, dict(report, names=names, problems=problems))
+    for p in problems:
+        print(f'VERIFY ERROR: {p}', file=sys.stderr)
+    if not problems:
+        print(json.dumps(report))
+    return 5 if problems else 0
+
+
 def _write_github_output(path, mapping):
     if not path:
         return
@@ -846,12 +990,18 @@ def _cmd_check(args):
         else:
             resolved = app_updates.resolve_vanced_stable_youtube()
         meta = youtube_check_meta(resolved)
+    elif args.app == 'tiktok':
+        meta = tiktok_check_meta(fetch_text(args.page_url or TIKTOK_PAGE_URL, user_agent=TIKTOK_PAGE_USER_AGENT))
     else:
         print(f'Unsupported --app {args.app!r}', file=sys.stderr)
         return 2
     known_ids = {x.strip() for x in (args.known_id or []) if x and x.strip()}
     known_tags = {x.strip() for x in (args.known_tag or []) if x and x.strip()}
     already_seen = (meta['build_id'] in known_ids) or (meta['release_tag'] in known_tags)
+    if args.app == 'tiktok':
+        # The page is an experiment that shows different versions over time: never put an older one in the store.
+        built = [c for c in map(tiktok_code_of_tag, known_tags) if c is not None]
+        already_seen = already_seen or meta['version_code'] < max(built, default=0)
     meta['has_update'] = bool(args.force or not already_seen)
 
     _write_json(args.json_out, meta)
@@ -1399,8 +1549,11 @@ def _cmd_verify_youtube(args):
     return 0
 
 
-def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256):
-    """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically."""
+def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha256, template=''):
+    """Update a single app entry inside JaecooServer/server/src/data/apps.json atomically.
+
+    [template] is a JSON file with the entry to add when the store does not list the app yet.
+    """
     if size_bytes <= 0:
         raise ValueError(f'size_bytes must be positive, got {size_bytes}')
     norm_sha = (sha256 or '').strip().lower()
@@ -1417,6 +1570,12 @@ def update_apps_json(apps_path, app_id, version, download_url, size_bytes, sha25
         if isinstance(entry, dict) and entry.get('id') == app_id:
             target = entry
             break
+    if target is None and template:
+        with open(template, encoding='utf-8') as f:
+            target = json.load(f)
+        if target.get('id') != app_id:
+            raise ValueError(f'{template} is for {target.get("id")!r}, not {app_id!r}')
+        apps.append(target)
     if target is None:
         raise ValueError(f'App id {app_id!r} not found in {apps_path}')
 
@@ -1442,6 +1601,7 @@ def _cmd_update_apps_json(args):
             download_url=args.download_url,
             size_bytes=args.size_bytes,
             sha256=args.sha256,
+            template=args.template,
         )
     except Exception as e:
         print(f'Failed to update apps.json: {e}', file=sys.stderr)
@@ -1467,7 +1627,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p_check = sub.add_parser('check', help='check upstream page for a newer APK release')
-    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps', 'vietmap', 'youtube'])
+    p_check.add_argument('--app', default='waze', choices=['waze', 'chatgpt', 'gmaps', 'vietmap', 'youtube', 'tiktok'])
     p_check.add_argument('--page-url', default='')
     p_check.add_argument('--channel', default='stable')
     p_check.add_argument('--max-min-android', type=int, default=HEAD_UNIT_ANDROID)
@@ -1524,6 +1684,18 @@ def main(argv=None):
     p_vy.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vy.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vtu = sub.add_parser('verify-tiktok-upstream', help='verify package, version and TikTok signature of a download')
+    p_vtu.add_argument('apk', help='original TikTok Lite APK path')
+    p_vtu.add_argument('--version', required=True, help='version the check found, e.g. 40.4.25')
+
+    p_vt = sub.add_parser('verify-tiktok', help='verify extension, names, manifest, and signature of a patched TikTok Lite')
+    p_vt.add_argument('apk', help='patched TikTok Lite APK path')
+    p_vt.add_argument('--version', required=True, help='upstream version it was patched from, e.g. 40.4.25')
+    p_vt.add_argument('--names', default='', help='TikTokNames.java the extension was built with')
+    p_vt.add_argument('--expect-cert', default='', help='expected signing certificate SHA-256 prefix')
+    p_vt.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
+    p_vt.add_argument('--json-out', help='write verification report JSON to file')
+
     p_ua = sub.add_parser('update-apps-json', help='update an app entry in JaecooServer apps.json')
     p_ua.add_argument('--file', required=True, help='path to server/src/data/apps.json')
     p_ua.add_argument('--app-id', required=True, help='app id entry to update (e.g. waze)')
@@ -1531,6 +1703,7 @@ def main(argv=None):
     p_ua.add_argument('--download-url', required=True, help='public R2 download URL')
     p_ua.add_argument('--size-bytes', type=int, required=True, help='APK file size in bytes')
     p_ua.add_argument('--sha256', required=True, help='64-hex SHA-256 of patched APK')
+    p_ua.add_argument('--template', default='', help='entry to add when the store does not list the app yet')
 
     args = ap.parse_args(argv)
     if args.cmd == 'check':
@@ -1549,6 +1722,10 @@ def main(argv=None):
         return _cmd_verify_vietmap(args)
     if args.cmd == 'verify-youtube':
         return _cmd_verify_youtube(args)
+    if args.cmd == 'verify-tiktok-upstream':
+        return _cmd_verify_tiktok_upstream(args)
+    if args.cmd == 'verify-tiktok':
+        return _cmd_verify_tiktok(args)
     if args.cmd == 'update-apps-json':
         return _cmd_update_apps_json(args)
     return 2

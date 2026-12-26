@@ -10,7 +10,8 @@ import org.w3c.dom.Element
 
 /**
  * TikTok Lite from tiktok.com/miniapk. One version only: the extension reaches the feed by obfuscated class names
- * (TikTokApi), which change with every release.
+ * (TikTokNames.java), which change with every release. auto-patch-tiktok.yml writes the names of each new release
+ * before it builds, and only then patches with --force.
  */
 internal val COMPATIBILITY_TIKTOK_LITE = Compatibility(
     name = "TikTok Lite",
