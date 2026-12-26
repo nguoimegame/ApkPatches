@@ -1,0 +1,64 @@
+package app.jaecoo.patches.tiktok
+
+import app.morphe.patcher.patch.ApkFileType
+import app.morphe.patcher.patch.AppTarget
+import app.morphe.patcher.patch.Compatibility
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.document
+import app.morphe.patcher.patch.patch
+import org.w3c.dom.Element
+
+/**
+ * TikTok Lite from tiktok.com/miniapk. One version only: the extension reaches the feed by obfuscated class names
+ * (TikTokApi), which change with every release.
+ */
+internal val COMPATIBILITY_TIKTOK_LITE = Compatibility(
+    name = "TikTok Lite",
+    packageName = "com.zhiliaoapp.musically.go",
+    apkFileType = ApkFileType.APK,
+    appIconColor = 0xFE2C55,
+    targets = listOf(AppTarget(version = "40.4.25")),
+)
+
+private const val SERVICE = "app.jaecoo.extension.tiktok.TikTokEmbedService"
+
+/** JaecooApp's own floor: no head unit is older. */
+private const val MIN_SDK = "29"
+
+/**
+ * Adds TikTokEmbedService so JaecooApp can show TikTok's "For You" videos inside a JLauncher card and panel, through
+ * SurfaceControlViewHost. Contract: ../JaecooApp/docs/tiktok-embed-contract.md. Also appends our build number to
+ * versionName ([TIKTOK_REVISION]) so jstore sees each new patched build as an update.
+ */
+@Suppress("unused")
+val tikTokEmbedPlayerPatch = patch(
+    name = "TikTok embed player",
+    description = "Let JaecooApp show TikTok videos inside a JLauncher card.",
+    default = false,
+) {
+    compatibleWith(COMPATIBILITY_TIKTOK_LITE)
+
+    extendWith("extensions/tiktok.mpe")
+
+    execute {
+        document("AndroidManifest.xml").use { manifest ->
+            val root = manifest.documentElement
+            root.setAttribute(
+                "android:versionName",
+                tikTokVersionName(root.getAttribute("android:versionName"), TIKTOK_REVISION),
+            )
+            // Below 24 Android wants a v1 signature too, which the patcher does not write.
+            val usesSdk = root.getElementsByTagName("uses-sdk").item(0) as? Element
+                ?: throw PatchException("No <uses-sdk> in the decoded manifest")
+            usesSdk.setAttribute("android:minSdkVersion", MIN_SDK)
+            val application = root.getElementsByTagName("application").item(0) as? Element
+                ?: throw PatchException("No <application> in the decoded manifest")
+            application.appendChild(
+                manifest.createElement("service").apply {
+                    setAttribute("android:name", SERVICE)
+                    setAttribute("android:exported", "true")
+                },
+            )
+        }
+    }
+}

@@ -22,6 +22,7 @@ Bộ bản vá APK viết theo `morphe-patcher` (Kotlin + extension Java/DEX + s
   - `cluster/` (`ClusterChrome.java`, `HideState.java`): ẩn view khi cửa sổ nằm trên display khác `Display.DEFAULT_DISPLAY`, khôi phục trạng thái gốc khi về màn chính; log chế độ dò dưới tag `ApkPatches`.
   - `vietmap/` (`VietmapTap.java`, `VietmapManeuvers.java`, `NavInfoClient.java`): đọc `MethodCall` Flutter và gửi snapshot theo hợp đồng navinfo về `JaecooApp` (tag `JaecooTap`).
   - `chatgpt/` (`SafeVibrator.java`, `MicroG.java`): hàm bọc null-safe cho `android.os.Vibrator`; `MicroG.availability` trả `SUCCESS` khi MicroG RE đã cài và bật.
+  - `tiktok/` (`TikTokEmbedService.java`, `TikTokApi.java`, `Playback.java`, `StageUi.java`): dịch vụ để JLauncher nhúng TikTok Lite vào thẻ/panel (patch `TikTok embed player`, tắt mặc định, ghim bản 40.4.25), hợp đồng ở `../JaecooApp/docs/tiktok-embed-contract.md` (AIDL giữ giống hệt); `TikTokApi` gọi lớp bị làm rối bằng reflection nên đổi bản TikTok là phải dò lại; đổi patch thì tăng `patches/src/main/resources/app/jaecoo/patches/tiktok/revision.txt`; log tag `JaecooTtEmbed`.
   - `waze/` (`WazeVoiceLanguage.java`, `ClipVoice.java`, `WazeVoiceDownload.java`, `VoicePackHttp.java`): xác định ngôn ngữ giọng Waze lúc mới mở (đọc `waze_config.db`) để WazeMod không phát clip tiếng Việt cho giọng khác; log tag `ApkPatches`.
 - `tools/`:
   - `patch_apk.py` (+ `test_patch_apk.py`): gói lệnh Morphe CLI cho APK đơn (Waze, Google Maps, Vietmap), bắt lỗi patch bị skip/SEVERE, hỗ trợ `--expect-cert` khóa SHA-256 chứng chỉ và ghi file nguyên tử.
