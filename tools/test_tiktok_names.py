@@ -141,7 +141,7 @@ def tiktok_classes():
         REQUEST: (OBJ, {}, [('L', f'({tn.FEED_API}{PARAMS}){TASK}', STATIC, [('call', f'{tn.FEED_CALL}I){TASK}')])]),
         tn.FEED_API: (OBJ, {}, [('fetchRecommendFeedWithRec', f'(I){TASK}', INSTANCE, None)]),
         tn.KEVA: (OBJ, {}, [(m[:m.index('(')], m[m.index('('):], INSTANCE, []) for m in tn.KEVA_METHODS]),
-        'LZ/0dX;': (OBJ, {}, [('L', '()V', INSTANCE, [('str', s) for s in tn.CONSENT_STRINGS])]),
+        'LZ/0dX;': (OBJ, {}, [('L', '()V', INSTANCE, [('str', s) for s in tn.KEVA_STRINGS])]),
         'LZ/187;': (tn._URLS, {}, []),
     }
     for cls, field, kind in tn.REQUIRED_FIELDS:
@@ -162,7 +162,7 @@ class FindNamesTest(unittest.TestCase):
 
     def test_finds_every_name(self):
         self.assertEqual(find(tiktok_classes()), {
-            'PARAMS': 'Z.0Yo', 'PARAMS_MAX_CURSOR': 'LC', 'API_FACTORY': 'Z.0ZT', 'REQUEST': 'Z.0ZJ'})
+            'PARAMS': 'Z.0Yo', 'PARAMS_MIN_CURSOR': 'LBL', 'PARAMS_MAX_CURSOR': 'LC', 'API_FACTORY': 'Z.0ZT', 'REQUEST': 'Z.0ZJ'})
 
     def test_apk_without_unpacked_code_is_refused(self):
         self.assert_refused({'LMain;': (OBJ, {}, [('a', '()V', INSTANCE, [])])}, 'not the unpacked TikTok code')
@@ -199,6 +199,14 @@ class FindNamesTest(unittest.TestCase):
         classes = tiktok_classes()
         classes['LZ/0dX;'][2][0] = ('L', '()V', INSTANCE, [('str', 'tpc_consent')])
         self.assert_refused(classes, 'is_consent_accepted')
+
+    def test_moved_feed_id_store_is_refused(self):
+        classes = tiktok_classes()
+        classes['LZ/0dX;'][2][0] = ('L', '()V', INSTANCE, [('str', s) for s in tn.KEVA_STRINGS[:2]])
+        self.assert_refused(classes, 'repo_name_for_pull_type')
+        classes = tiktok_classes()
+        classes[tn.KEVA][2].pop()
+        self.assert_refused(classes, 'storeString')
 
     def test_command_writes_java_only_when_found(self):
         good, bad = tiktok_classes(), tiktok_classes()

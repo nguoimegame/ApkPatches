@@ -35,8 +35,10 @@ KEVA = 'Ldom/bytedance/keva/Keva;'
 # FeedRequestParams.toString(), in order: the constructor call in TikTokApi relies on this layout.
 PARAMS_LABELS = ['FeedRequestParams(pullType=', ', source=', ', minCursor=', ', maxCursor=']
 PARAMS_CTOR = '(IIJI)V'
-CONSENT_STRINGS = ('tpc_consent', 'is_consent_accepted')
-KEVA_METHODS = (f'getRepo(Ljava/lang/String;I){KEVA}', 'getBoolean(Ljava/lang/String;Z)Z')
+# The terms the driver accepted, and the store the feed_id of a request is read from.
+KEVA_STRINGS = ('tpc_consent', 'is_consent_accepted', 'repo_name_for_pull_type')
+KEVA_METHODS = (f'getRepo(Ljava/lang/String;I){KEVA}', 'getBoolean(Ljava/lang/String;Z)Z',
+                'storeString(Ljava/lang/String;Ljava/lang/String;)V')
 _FEED_ITEMS = 'Lcom/ss/android/ugc/aweme/feed/data/bean/FeedItemList;'
 _AWEME = 'Ldom/ss/android/ugc/aweme/feed/model/Aweme;'
 _VIDEO = 'Ldom/ss/android/ugc/aweme/feed/model/Video;'
@@ -46,6 +48,7 @@ _URLS = 'Ldom/ss/android/ugc/aweme/base/model/UrlModel;'
 REQUIRED_FIELDS = (
     (_FEED_ITEMS, 'status_code', 'I'),
     (_FEED_ITEMS, 'items', 'Ljava/util/List;'),
+    (_FEED_ITEMS, 'minCursor', 'J'),
     (_FEED_ITEMS, 'maxCursor', 'J'),
     (_AWEME, 'aid', 'Ljava/lang/String;'),
     (_AWEME, 'desc', 'Ljava/lang/String;'),
@@ -156,7 +159,7 @@ def _find_params(classes):
         raise NamesError(f'FeedRequestParams fields changed: {fields}')
     if not any(name == '<init>' and sig == PARAMS_CTOR for name, sig, _, _ in info.methods):
         raise NamesError(f'FeedRequestParams has no {PARAMS_CTOR} constructor')
-    return info.name, fields[3].split(':')[0]
+    return info.name, fields[2].split(':')[0], fields[3].split(':')[0]
 
 
 def _statics(classes, want):
@@ -190,7 +193,7 @@ def _check_required(classes, dexes):
             problems.append(f'field {cls}->{field} is now {got}')
     keva = {name + sig for name, sig, _, _ in classes[KEVA].methods} if KEVA in classes else set()
     problems += [f'no method {KEVA}->{m}' for m in KEVA_METHODS if m not in keva]
-    problems += [f'string {s!r} is gone' for s in CONSENT_STRINGS if all(d.find_string(s) is None for d in dexes)]
+    problems += [f'string {s!r} is gone' for s in KEVA_STRINGS if all(d.find_string(s) is None for d in dexes)]
     if problems:
         raise NamesError('; '.join(problems))
 
@@ -200,7 +203,7 @@ def find_names(dexes):
     classes = load_classes(dexes)
     if FEED_API not in classes:
         raise NamesError(f'{FEED_API} is missing: not the unpacked TikTok code?')
-    params, max_cursor = _find_params(classes)
+    params, min_cursor, max_cursor = _find_params(classes)
     factory = _one('method that makes FeedApi', _statics(classes, lambda sig: sig == '()' + FEED_API))
     request = _one('feed request method', _statics(classes, lambda sig: sig.startswith(f'({FEED_API}{params})')))
     owner = classes[request[0]].dex
@@ -212,6 +215,7 @@ def find_names(dexes):
     _check_required(classes, dexes)
     return {
         'PARAMS': _java_name(params),
+        'PARAMS_MIN_CURSOR': min_cursor,
         'PARAMS_MAX_CURSOR': max_cursor,
         'API_FACTORY': _java_name(factory[0]),
         'REQUEST': _java_name(request[0]),

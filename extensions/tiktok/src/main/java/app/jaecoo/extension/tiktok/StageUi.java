@@ -31,7 +31,7 @@ final class StageUi {
     interface Actions {
         void onTap();
 
-        /** @param step 1: the next video slid in, -1: the previous one */
+        /** @param step 1: the next video slid in, or was asked for at the end of the feed; -1: the previous one */
         void onStep(int step);
 
         void onLongPress();
@@ -49,9 +49,15 @@ final class StageUi {
         void onClose();
     }
 
+    /** What happens after the last video of the feed, for {@link #setMore}. */
+    static final int MORE_NONE = 0;
+    static final int MORE_LOADING = 1;
+    static final int MORE_FAILED = 2;
+
     private static final int WHITE = Color.WHITE;
     private static final int BACKGROUND = 0xFF101012;
     private static final int BUTTON_BACKGROUND = 0x66000000;
+    private static final int NOTE_BACKGROUND = 0xCC000000;
     private static final float COMMIT_PART = 0.18f;
     private static final float FLING_DP = 700f;
     /** How little the video follows the finger when there is nothing to go to. */
@@ -81,6 +87,7 @@ final class StageUi {
     private final LinearLayout message;
     private final TextView messageText;
     private final TextView messageButton;
+    private final TextView moreNote;
 
     private UiTheme theme;
     private Clip clip;
@@ -144,6 +151,12 @@ final class StageUi {
         root.addView(message, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
             Gravity.CENTER_VERTICAL));
 
+        moreNote = label(false);
+        moreNote.setGravity(Gravity.CENTER);
+        moreNote.setVisibility(View.GONE);
+        root.addView(moreNote, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
         buttons = new LinearLayout(context);
         root.addView(buttons, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
             Gravity.TOP | Gravity.END));
@@ -184,6 +197,17 @@ final class StageUi {
         chip.setColor(theme.accent);
         messageButton.setBackground(chip);
         ((LinearLayout.LayoutParams) messageButton.getLayoutParams()).topMargin = theme.dp(12);
+        size(moreNote, 14);
+        moreNote.setPadding(pad, theme.dp(8), pad, theme.dp(8));
+        GradientDrawable note = new GradientDrawable();
+        note.setCornerRadius(theme.dp(18));
+        note.setColor(NOTE_BACKGROUND);
+        moreNote.setBackground(note);
+        FrameLayout.LayoutParams noteAt = (FrameLayout.LayoutParams) moreNote.getLayoutParams();
+        // Below the buttons.
+        noteAt.topMargin = theme.dp(62);
+        noteAt.leftMargin = pad;
+        noteAt.rightMargin = pad;
         play.setImageDrawable(new Glyph(Glyph.Kind.PLAY, WHITE));
         play.setBackground(circle());
         int playSize = theme.dp(isPanel ? 72 : 56);
@@ -224,6 +248,16 @@ final class StageUi {
         this.away = away;
         fit();
         render();
+    }
+
+    /** One of the MORE_ values: the driver swiped past the last video. */
+    void setMore(int more) {
+        if (more == MORE_LOADING) {
+            moreNote.setText(theme.t("Đang tải video mới…", "Loading new videos…"));
+        } else if (more == MORE_FAILED) {
+            moreNote.setText(theme.t("Chưa có video mới, vuốt lên để thử lại", "No new videos yet, swipe up to try again"));
+        }
+        moreNote.setVisibility(more == MORE_NONE || away || error != 0 ? View.GONE : View.VISIBLE);
     }
 
     /** The video itself is on the stage now: its cover goes. */
@@ -467,6 +501,8 @@ final class StageUi {
                 neighbourStep = 0;
                 if (go != 0) {
                     actions.onStep(go);
+                } else if (step > 0 && next == null) {
+                    actions.onStep(step);
                 }
                 page.setTranslationY(0);
                 neighbour.setVisibility(View.GONE);

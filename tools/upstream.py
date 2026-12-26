@@ -118,6 +118,8 @@ TIKTOK_EXPECTED_MIN_SDK = 29
 # TikTok's own signing certificate: the page gives no checksum, so this is what proves a download is genuine.
 TIKTOK_UPSTREAM_CERT = 'd7811ec4166fea6cc720ba66699dc84b584ac9e6986613a76d4e43d8cbe32b27'
 TIKTOK_EMBED_SERVICE = 'app.jaecoo.extension.tiktok.TikTokEmbedService'
+# Gives TikTok's own screen the audio focus.
+TIKTOK_START_PROVIDER = 'app.jaecoo.extension.tiktok.StartProvider'
 # The page only lists the APKs for a phone browser.
 TIKTOK_PAGE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'
 _TIKTOK_LINK_RE = re.compile(r'https://[a-z0-9.-]+\.tiktokcdn\.com/[A-Za-z0-9_./-]*/mini-apk/(\d{6})/TikTok-Lite\.apk')
@@ -855,14 +857,14 @@ def tiktok_check_meta(html, revision=None):
 
 
 def verify_tiktok_dex(apk_path, names):
-    """Confirm a patched TikTok Lite holds our service and was built with the obfuscated [names] of its version."""
-    service = 'L' + TIKTOK_EMBED_SERVICE.replace('.', '/') + ';'
+    """Confirm a patched TikTok Lite holds our components and was built with the obfuscated [names] of its version."""
+    wanted = ['L' + c.replace('.', '/') + ';' for c in (TIKTOK_EMBED_SERVICE, TIKTOK_START_PROVIDER)]
     with zipfile.ZipFile(apk_path) as zf:
         dexes = [dex_mod.Dex(zf.read(n)) for n in sorted(zf.namelist()) if re.fullmatch(r'classes\d*\.dex', n)]
     if not dexes:
         return ['no classes*.dex found in APK']
     classes = {d.t(struct.unpack_from('<I', d.b, d.cls_off + 32 * ci)[0]) for d in dexes for ci in range(d.cls_n)}
-    problems = [] if service in classes else [f'missing class {service}']
+    problems = [f'missing class {c}' for c in wanted if c not in classes]
     return problems + [f'the extension was built without the name {n}' for n in names
                        if all(d.find_string(n) is None for d in dexes)]
 
@@ -923,8 +925,8 @@ def _cmd_verify_tiktok(args):
         problems.append(f'minSdkVersion is {min_sdk} (expected <= {TIKTOK_EXPECTED_MIN_SDK})')
     tree = pb._run([pb._exe(pb._build_tools(), 'aapt2'), 'dump', 'xmltree', args.apk, '--file', 'AndroidManifest.xml'],
                    'aapt2 xmltree AndroidManifest.xml')
-    if f'{TIKTOK_EMBED_SERVICE}"' not in tree:
-        problems.append(f'AndroidManifest.xml does not declare {TIKTOK_EMBED_SERVICE}')
+    problems += [f'AndroidManifest.xml does not declare {c}' for c in (TIKTOK_EMBED_SERVICE, TIKTOK_START_PROVIDER)
+                 if f'{c}"' not in tree]
     report = {
         'patched_sha256': _file_sha256(args.apk),
         'patched_size_bytes': os.path.getsize(args.apk),

@@ -22,13 +22,15 @@ internal val COMPATIBILITY_TIKTOK_LITE = Compatibility(
 )
 
 private const val SERVICE = "app.jaecoo.extension.tiktok.TikTokEmbedService"
+private const val START_PROVIDER = "app.jaecoo.extension.tiktok.StartProvider"
 
 /** JaecooApp's own floor: no head unit is older. */
 private const val MIN_SDK = "29"
 
 /**
  * Adds TikTokEmbedService so JaecooApp can show TikTok's "For You" videos inside a JLauncher card and panel, through
- * SurfaceControlViewHost. Contract: ../JaecooApp/docs/tiktok-embed-contract.md. Also appends our build number to
+ * SurfaceControlViewHost. Contract: ../JaecooApp/docs/tiktok-embed-contract.md. StartProvider gives TikTok's own screen
+ * the audio focus it never asks for: without it the Jaecoo J7 keeps it silent. Also appends our build number to
  * versionName ([TIKTOK_REVISION]) so jstore sees each new patched build as an update.
  */
 @Suppress("unused")
@@ -58,6 +60,13 @@ val tikTokEmbedPlayerPatch = patch(
                 manifest.createElement("service").apply {
                     setAttribute("android:name", SERVICE)
                     setAttribute("android:exported", "true")
+                },
+            )
+            application.appendChild(
+                manifest.createElement("provider").apply {
+                    setAttribute("android:name", START_PROVIDER)
+                    setAttribute("android:authorities", "${root.getAttribute("package")}.jaecoo.start")
+                    setAttribute("android:exported", "false")
                 },
             )
         }

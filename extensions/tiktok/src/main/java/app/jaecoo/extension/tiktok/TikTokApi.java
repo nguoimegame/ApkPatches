@@ -24,12 +24,14 @@ final class TikTokApi {
 
     static final class Page {
         final List<Clip> clips;
-        /** Goes into the next request. */
-        final long cursor;
+        /** Both go into the next request. */
+        final long minCursor;
+        final long maxCursor;
 
-        Page(List<Clip> clips, long cursor) {
+        Page(List<Clip> clips, long minCursor, long maxCursor) {
             this.clips = clips;
-            this.cursor = cursor;
+            this.minCursor = minCursor;
+            this.maxCursor = maxCursor;
         }
     }
 
@@ -40,6 +42,9 @@ final class TikTokApi {
     private static final int DEFAULT_CURSORS = 12;
     /** An aweme of pictures with music, not a video. */
     private static final int TYPE_PHOTOS = 150;
+    /** Where TikTok keeps the feed_id of a request, by pull type, until its page has arrived. */
+    private static final String FEED_IDS = "repo_name_for_pull_type";
+    private static final String NO_FEED_ID = "0";
     private static final long TIMEOUT_MS = 20_000;
     private static final long POLL_MS = 50;
 
@@ -52,8 +57,8 @@ final class TikTokApi {
     /** Whether the driver accepted TikTok's terms on its own screen. Nothing is asked of TikTok before that. */
     boolean termsAccepted() throws Unsupported {
         try {
-            Class<?> keva = loader.loadClass("dom.bytedance.keva.Keva");
-            Object repo = keva.getMethod("getRepo", String.class, int.class).invoke(null, "tpc_consent", 0);
+            Class<?> keva = keva();
+            Object repo = repo(keva, "tpc_consent");
             return (Boolean) keva.getMethod("getBoolean", String.class, boolean.class)
                 .invoke(repo, "is_consent_accepted", false);
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
@@ -61,10 +66,13 @@ final class TikTokApi {
         }
     }
 
-    /** The first page, or with [more] the one after [cursor]. */
-    Page load(boolean more, long cursor) throws Unsupported, IOException, InterruptedException {
+    /** The page after [previous]; the first one for null. */
+    Page load(Page previous) throws Unsupported, IOException, InterruptedException {
         try {
-            Object task = request(more, cursor);
+            int pullType = previous == null ? PULL_FIRST : PULL_MORE;
+            // An id left over from a request that never ended would bring that request's page again.
+            forgetFeedId(pullType);
+            Object task = request(pullType, previous);
             Method getError = getter(task.getClass(), Exception.class);
             Method getResult = getter(task.getClass(), Object.class);
             long end = System.nanoTime() + TIMEOUT_MS * 1_000_000;
@@ -84,10 +92,28 @@ final class TikTokApi {
             if (status != 0) {
                 throw new IOException("feed status " + status);
             }
-            return new Page(clips((List<?>) get(result, "items")), (Long) get(result, "maxCursor"));
+            // As TikTok does after each page, so that its own next request is a new one too.
+            forgetFeedId(pullType);
+            return new Page(clips((List<?>) get(result, "items")), (Long) get(result, "minCursor"),
+                (Long) get(result, "maxCursor"));
         } catch (ReflectiveOperationException | LinkageError | ClassCastException | NullPointerException e) {
             throw new Unsupported(e);
         }
+    }
+
+    private Class<?> keva() throws ClassNotFoundException {
+        return loader.loadClass("dom.bytedance.keva.Keva");
+    }
+
+    private static Object repo(Class<?> keva, String name) throws ReflectiveOperationException {
+        return keva.getMethod("getRepo", String.class, int.class).invoke(null, name, 0);
+    }
+
+    /** TikTok's request reuses a stored feed_id, and the server answers the same id with the same page. */
+    private void forgetFeedId(int pullType) throws ReflectiveOperationException {
+        Class<?> keva = keva();
+        keva.getMethod("storeString", String.class, String.class)
+            .invoke(repo(keva, FEED_IDS), String.valueOf(pullType), NO_FEED_ID);
     }
 
     /** The task class's only no-argument method that returns [type]: its names change, its types do not. */
@@ -101,15 +127,14 @@ final class TikTokApi {
         throw new NoSuchMethodException("task " + type.getSimpleName());
     }
 
-    private Object request(boolean more, long cursor) throws ReflectiveOperationException {
+    private Object request(int pullType, Page previous) throws ReflectiveOperationException {
         Class<?> api = loader.loadClass("dom.ss.android.ugc.aweme.feed.model.network.FeedApi");
         Class<?> params = loader.loadClass(TikTokNames.PARAMS);
         Object p = params.getConstructor(int.class, int.class, long.class, int.class)
-            .newInstance(more ? PULL_MORE : PULL_FIRST, SOURCE_FOR_YOU, 0L, DEFAULT_CURSORS);
-        if (more) {
-            Field max = params.getDeclaredField(TikTokNames.PARAMS_MAX_CURSOR);
-            max.setAccessible(true);
-            max.setLong(p, cursor);
+            .newInstance(pullType, SOURCE_FOR_YOU, 0L, DEFAULT_CURSORS);
+        if (previous != null) {
+            setLong(p, TikTokNames.PARAMS_MIN_CURSOR, previous.minCursor);
+            setLong(p, TikTokNames.PARAMS_MAX_CURSOR, previous.maxCursor);
         }
         Object feedApi = null;
         for (Method m : loader.loadClass(TikTokNames.API_FACTORY).getDeclaredMethods()) {
@@ -126,6 +151,12 @@ final class TikTokApi {
             }
         }
         throw new NoSuchMethodException("feed request");
+    }
+
+    private static void setLong(Object target, String field, long value) throws ReflectiveOperationException {
+        Field f = target.getClass().getDeclaredField(field);
+        f.setAccessible(true);
+        f.setLong(target, value);
     }
 
     private static List<Clip> clips(List<?> items) throws ReflectiveOperationException {

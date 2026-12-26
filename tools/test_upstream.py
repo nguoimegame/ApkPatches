@@ -1461,15 +1461,18 @@ class TikTokUpstreamTest(unittest.TestCase):
         self.assertFalse(self.check(html, '--known-tag', 'tiktok-41.0.1-r1'))
         self.assertTrue(self.check(html, '--known-tag', 'tiktok-41.0.1-r1', '--force'))
 
-    def test_verify_dex_wants_the_service_and_the_names(self):
-        service = 'L' + upstream.TIKTOK_EMBED_SERVICE.replace('.', '/') + ';'
+    def test_verify_dex_wants_the_components_and_the_names(self):
+        service, provider = ('L' + c.replace('.', '/') + ';'
+                             for c in (upstream.TIKTOK_EMBED_SERVICE, upstream.TIKTOK_START_PROVIDER))
         with tempfile.TemporaryDirectory() as tmp:
             apk = os.path.join(tmp, 'a.apk')
-            _build_members_apk(apk, [service], [], [service + '->LC:I'])
+            _build_members_apk(apk, [service, provider], [], [service + '->LC:I'])
             self.assertEqual(upstream.verify_tiktok_dex(apk, ['LC']), [])
             self.assertEqual(len(upstream.verify_tiktok_dex(apk, ['LC', 'Z.0ZT'])), 1)
             _build_members_apk(apk, ['LOther;'], [], ['LOther;->LC:I'])
-            self.assertIn(service, upstream.verify_tiktok_dex(apk, ['LC'])[0])
+            problems = '; '.join(upstream.verify_tiktok_dex(apk, ['LC']))
+            self.assertIn(service, problems)
+            self.assertIn(provider, problems)
 
     def test_store_entry_is_added_once_from_the_template(self):
         template = os.path.join(HERE, 'store', 'tiktok-lite.json')

@@ -39,13 +39,15 @@ public final class TikTokEmbedService extends Service {
     private static final long FEED_LIFE_MS = 60 * 60 * 1000L;
     /** Pages in a row that bring nothing new before we stop asking. */
     private static final int MAX_EMPTY_PAGES = 3;
+    /** How long the card says that no new video came. */
+    private static final long NO_MORE_MS = 4000;
 
     /**
      * The feed and the place in it outlive the service: JaecooApp unbinds whenever JLauncher is left, and coming back
      * shows the same video. Main thread only.
      */
     private static final FeedQueue QUEUE = new FeedQueue();
-    private static long cursor;
+    private static TikTokApi.Page lastPage;
     private static long fetchedAt;
     private static String resumeId;
     private static long resumeMs;
@@ -61,6 +63,10 @@ public final class TikTokEmbedService extends Service {
     private CoverLoader covers;
     private ExecutorService loader;
     private boolean fetching;
+    /** The driver asked for a video after the last one: it plays as soon as it is there. */
+    private boolean nextWanted;
+    private int more = StageUi.MORE_NONE;
+    private final Runnable hideMore = () -> showMore(StageUi.MORE_NONE);
     private int error;
     private ITikTokEmbedCallback callback;
     private IBinder.DeathRecipient death;
@@ -108,6 +114,7 @@ public final class TikTokEmbedService extends Service {
         public void pause() {
             fromHost(() -> {
                 route.hostPaused(true);
+                forgetNext();
                 if (playback != null) {
                     playback.pause();
                 }
@@ -118,6 +125,7 @@ public final class TikTokEmbedService extends Service {
         @Override
         public void stop() {
             fromHost(() -> {
+                forgetNext();
                 if (playback != null) {
                     remember();
                     playback.stop();
@@ -243,6 +251,7 @@ public final class TikTokEmbedService extends Service {
         if (stage != null) {
             stage.setClips(QUEUE.current(), QUEUE.peekNext(), QUEUE.peekPrevious());
             stage.setState(playback.state(), error, away);
+            stage.setMore(more);
         }
     }
 
@@ -319,10 +328,40 @@ public final class TikTokEmbedService extends Service {
     /** The next (1) or previous (-1) video plays. At the end of the feed the video stays and more is asked for. */
     private void moveBy(int step) {
         boolean moved = step > 0 ? QUEUE.next() : QUEUE.previous();
+        if (moved || step < 0) {
+            forgetNext();
+        }
         if (moved) {
             playCurrent();
-        } else if (step > 0) {
+        } else if (step > 0 && !QUEUE.isEmpty()) {
+            nextWanted = true;
+            showMore(StageUi.MORE_LOADING);
             fetch(false, 0);
+        }
+    }
+
+    private void forgetNext() {
+        nextWanted = false;
+        showMore(StageUi.MORE_NONE);
+    }
+
+    /** A new video was asked for and did not come: say so for a moment; another swipe tries again. */
+    private void nextFailed() {
+        if (nextWanted) {
+            nextWanted = false;
+            showMore(StageUi.MORE_FAILED);
+            main.postDelayed(hideMore, NO_MORE_MS);
+        }
+    }
+
+    private void showMore(int state) {
+        main.removeCallbacks(hideMore);
+        more = state;
+        if (card != null) {
+            card.setMore(state);
+        }
+        if (panel != null) {
+            panel.setMore(state);
         }
     }
 
@@ -382,10 +421,10 @@ public final class TikTokEmbedService extends Service {
         }
         fetching = true;
         final TikTokApi from = api;
-        final long after = cursor;
+        final TikTokApi.Page after = first ? null : lastPage;
         loader.execute(() -> {
             try {
-                TikTokApi.Page page = from.load(!first, after);
+                TikTokApi.Page page = from.load(after);
                 post(() -> onPage(page, emptyPages));
             } catch (TikTokApi.Unsupported e) {
                 Log.w(Embed.TAG, "unsupported TikTok build", e);
@@ -400,7 +439,7 @@ public final class TikTokEmbedService extends Service {
 
     private void onPage(TikTokApi.Page page, int emptyPages) {
         fetching = false;
-        cursor = page.cursor;
+        lastPage = page;
         fetchedAt = SystemClock.elapsedRealtime();
         boolean grew = QUEUE.add(page.clips);
         Log.i(Embed.TAG, "feed page: " + page.clips.size() + " videos, new=" + grew);
@@ -409,7 +448,11 @@ public final class TikTokEmbedService extends Service {
                 fetch(false, emptyPages + 1);
             } else if (QUEUE.isEmpty()) {
                 fail(EmbedContract.ERROR_NETWORK);
+            } else {
+                nextFailed();
             }
+        } else if (nextWanted) {
+            moveBy(1);
         }
         apply();
     }
@@ -419,6 +462,8 @@ public final class TikTokEmbedService extends Service {
         fetching = false;
         if (QUEUE.isEmpty()) {
             fail(code);
+        } else {
+            nextFailed();
         }
     }
 
@@ -493,6 +538,7 @@ public final class TikTokEmbedService extends Service {
     private void releaseAll() {
         try {
             remember();
+            forgetNext();
             doDetach(EmbedContract.SURFACE_PANEL);
             doDetach(EmbedContract.SURFACE_CARD);
             route.panelOpen(false);
