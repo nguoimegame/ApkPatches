@@ -21,7 +21,7 @@ import app.jaecoo.media3.exoplayer.source.ProgressiveMediaSource;
 import java.io.File;
 
 /**
- * The one player of the embed: a clip plays over and over in whichever TextureView {@link #setVideoView} names, so
+ * The one player of the embed: a clip plays over and over (or once, with {@link #setAutoNext}) in whichever TextureView {@link #setVideoView} names, so
  * moving it between the card and the panel never reloads it. What was downloaded is kept on disk (up to
  * {@link #CACHE_BYTES}), so a loop does not use the car's data again. Main thread only.
  */
@@ -33,6 +33,9 @@ final class Playback {
         void onVideoSize(int width, int height);
 
         void onFirstFrame();
+
+        /** The clip ran to its end; only with {@link #setAutoNext}. */
+        void onEnded();
 
         /** The clip does not play from any of its servers. */
         void onFailed();
@@ -56,6 +59,7 @@ final class Playback {
     private Clip clip;
     private int server;
     private int state = EmbedContract.STATE_IDLE;
+    private boolean autoNext;
 
     Playback(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -84,6 +88,34 @@ final class Playback {
         clip = next;
         server = 0;
         start(fromMs);
+    }
+
+    /** True: a clip plays once and {@link Listener#onEnded} says so; false: it loops. */
+    void setAutoNext(boolean on) {
+        autoNext = on;
+        if (player != null) {
+            player.setRepeatMode(repeatMode());
+        }
+    }
+
+    /**
+     * The clip ran to its end and nobody paused it since. Paused there it counts as paused, and playing on from that
+     * ends it again.
+     */
+    boolean ended() {
+        return player != null && clip != null && player.getPlaybackState() == Player.STATE_ENDED
+            && player.getPlayWhenReady();
+    }
+
+    /** The current clip from its start again. */
+    void replay() {
+        if (player != null && clip != null) {
+            player.seekTo(0);
+        }
+    }
+
+    private int repeatMode() {
+        return autoNext ? Player.REPEAT_MODE_OFF : Player.REPEAT_MODE_ONE;
     }
 
     void toggle() {
@@ -183,7 +215,7 @@ final class Playback {
             .build(), true);
         // A card must not switch the head unit's refresh rate: that blacks out the whole screen.
         p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF);
-        p.setRepeatMode(Player.REPEAT_MODE_ONE);
+        p.setRepeatMode(repeatMode());
         if (view != null) {
             p.setVideoTextureView(view);
         }
@@ -192,6 +224,10 @@ final class Playback {
             public void onEvents(Player source, Player.Events events) {
                 if (clip == null || !events.containsAny(Player.EVENT_IS_PLAYING_CHANGED,
                     Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
+                    return;
+                }
+                if (ended()) {
+                    listener.onEnded();
                     return;
                 }
                 if (source.isPlaying()) {

@@ -34,6 +34,9 @@ final class StageUi {
         /** @param step 1: the next video slid in, or was asked for at the end of the feed; -1: the previous one */
         void onStep(int step);
 
+        /** The next video slid in by itself, after {@link #slideNext}. */
+        void onAutoStep();
+
         void onLongPress();
 
         /** A sideways swipe on the card, for the host's card row (EmbedContract.DRAG_*). */
@@ -50,6 +53,9 @@ final class StageUi {
         void onSplit();
 
         void onClose();
+
+        /** The auto scroll button. */
+        void onAutoNext();
     }
 
     /** What happens after the last video of the feed, for {@link #setMore}. */
@@ -105,6 +111,7 @@ final class StageUi {
     /** The panel shows the video: this card only shows the cover and the way back. */
     private boolean away;
     private boolean dragging;
+    private boolean autoNext;
     private boolean sliding;
     private int neighbourStep;
 
@@ -264,6 +271,29 @@ final class StageUi {
         moreNote.setVisibility(more == MORE_NONE || away || error != 0 ? View.GONE : View.VISIBLE);
     }
 
+    void setAutoNext(boolean on) {
+        if (autoNext != on) {
+            autoNext = on;
+            buildButtons();
+            render();
+        }
+    }
+
+    /** A finger is on the video, or it is sliding. */
+    boolean busy() {
+        return dragging || sliding;
+    }
+
+    /** Slides to the next video as a swipe would. Only when not {@link #busy} and there is a next one. */
+    void slideNext() {
+        if (root.getHeight() == 0) {
+            actions.onAutoStep();
+            return;
+        }
+        drag(-1f);
+        release(1, true);
+    }
+
     /** The video itself is on the stage now: its cover goes. */
     void onFirstFrame() {
         if (!away) {
@@ -307,6 +337,7 @@ final class StageUi {
         }
         for (int i = 0; i < buttons.getChildCount() && !isPanel; i++) {
             View button = buttons.getChildAt(i);
+            // Away, only the way back and split: the video is not on this card.
             boolean shown = button.getTag() == Glyph.Kind.SPLIT || (button.getTag() == Glyph.Kind.COLLAPSE) == away;
             button.setVisibility(shown ? View.VISIBLE : View.GONE);
         }
@@ -349,6 +380,13 @@ final class StageUi {
         int margin = theme.dp(6);
         buttons.setPadding(margin, margin, margin, margin);
         if (!(isPanel && theme.inSplit)) {
+            addButton(Glyph.Kind.AUTO_NEXT, autoNext ? theme.t("Tắt tự cuộn", "Auto scroll off")
+                : theme.t("Bật tự cuộn", "Auto scroll on"), v -> actions.onAutoNext());
+            if (autoNext) {
+                GradientDrawable on = circle();
+                on.setColor(theme.accent);
+                buttons.getChildAt(buttons.getChildCount() - 1).setBackground(on);
+            }
             addButton(Glyph.Kind.SPLIT, theme.t("Chia đôi màn hình", "Split screen"), v -> actions.onSplit());
         }
         if (isPanel && theme.inSplit) {
@@ -490,6 +528,10 @@ final class StageUi {
 
     /** The finger left: slides on to the neighbour [step] away, or back for 0. */
     private void release(int step) {
+        release(step, false);
+    }
+
+    private void release(int step, boolean auto) {
         dragging = false;
         sliding = true;
         int go = step != 0 && neighbourStep == step ? step : 0;
@@ -503,7 +545,9 @@ final class StageUi {
                 page.animate().setListener(null);
                 sliding = false;
                 neighbourStep = 0;
-                if (go != 0) {
+                if (auto) {
+                    actions.onAutoStep();
+                } else if (go != 0) {
                     actions.onStep(go);
                 } else if (step > 0 && next == null) {
                     actions.onStep(step);
