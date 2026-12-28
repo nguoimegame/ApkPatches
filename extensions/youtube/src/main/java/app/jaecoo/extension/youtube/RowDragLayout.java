@@ -87,12 +87,14 @@ final class RowDragLayout extends FrameLayout {
     }
 
     private void move(MotionEvent event, int index) {
-        float x = event.getRawX(index);
+        // getRawX(int) needs API 29; the first finger gives the same offset to the screen.
+        float x = event.getRawX() - event.getX() + event.getX(index);
+        float y = event.getRawY() - event.getY() + event.getY(index);
         boolean before = drag.isDragging();
         // A finger going right scrolls towards the start.
         int direction = x > drag.downX() ? -1 : 1;
         boolean appScrolls = !before && scrollsSideways(this, event.getX(index), event.getY(index), direction);
-        if (!drag.move(x, event.getRawY(index), appScrolls)) {
+        if (!drag.move(x, y, appScrolls)) {
             return;
         }
         if (!before) {
