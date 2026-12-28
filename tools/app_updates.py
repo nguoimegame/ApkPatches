@@ -245,19 +245,29 @@ _STABLE_YOUTUBE_RE = re.compile(r'vanced\.to_morphe_com\.google\.android\.youtub
                                 r'_cli[\d.]+_p(\d+)\.(\d+)\.(\d+)(?:_[0-9a-f]+)?\.apk')
 
 
+# Patches 2.8.0 moved YouTube to MicroG 8 (package app.morphe.android.gms). The store and the other apps stay on
+# MicroG RE 7.6.1 (app.revanced.android.gms), so take only builds from before that. Raise it with the store's MicroG.
+YOUTUBE_PATCHES_BEFORE = (2, 8, 0)
+
+
 def pick_stable_youtube(releases):
-    """(version, asset) of the YouTube build with the newest stable Morphe patches; the latest upload on a tie."""
+    """(version, asset) of the YouTube build with the newest stable Morphe patches below YOUTUBE_PATCHES_BEFORE;
+    the latest upload on a tie."""
     best = None
     for release in releases:
         for asset in release.get('assets', []):
             m = _STABLE_YOUTUBE_RE.fullmatch(str(asset.get('name') or ''))
             if not m:
                 continue
-            key = (tuple(int(x) for x in m.groups()[1:]), str(asset.get('created_at') or ''))
+            patches = tuple(int(x) for x in m.groups()[1:])
+            if patches >= YOUTUBE_PATCHES_BEFORE:
+                continue
+            key = (patches, str(asset.get('created_at') or ''))
             if best is None or key > best[0]:
                 best = (key, m.group(1), asset)
     if best is None:
-        raise SourceError(f'no YouTube build with stable Morphe patches in {VANCED_REPO} releases')
+        raise SourceError(f'no YouTube build with stable Morphe patches below '
+                          f'{".".join(map(str, YOUTUBE_PATCHES_BEFORE))} in {VANCED_REPO} releases')
     return best[1], best[2]
 
 

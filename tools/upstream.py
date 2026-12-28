@@ -21,6 +21,7 @@ Subcommands:
   python -I -X utf8 tools/upstream.py verify-gmaps <patched.apk> [--expect-cert 69c93cdd]
   python -I -X utf8 tools/upstream.py verify-vietmap <patched.apk> [--expect-cert 7a11cf3d]
   python -I -X utf8 tools/upstream.py verify-youtube <patched.apk> [--expect-cert ad0c2d82]
+  python -I -X utf8 tools/upstream.py verify-store-microg <original.apk> --apps-json <apps.json>
   python -I -X utf8 tools/upstream.py verify-tiktok-upstream <original.apk> --version 40.4.25
   python -I -X utf8 tools/upstream.py verify-tiktok <patched.apk> --version 40.4.25 [--expect-cert ad0c2d82]
 """
@@ -770,6 +771,39 @@ def verify_youtube_dex(apk_path):
     problems += [f'missing method {m}' for m in YOUTUBE_REQUIRED_METHODS if m not in methods]
     problems += [f'missing field {f}' for f in YOUTUBE_REQUIRED_FIELDS if f not in fields]
     return problems
+
+
+MICROG_SPOOF_META = '.SPOOFED_PACKAGE_SIGNATURE'
+
+
+def microg_packages(apk_path):
+    """MicroG packages an APK signs in through, from the `<microg>.SPOOFED_PACKAGE_SIGNATURE` meta-data.
+
+    `<queries>` cannot tell: builds for MicroG 8 also list the old package, to warn about it.
+    """
+    with zipfile.ZipFile(apk_path) as zf:
+        strings = pb._strings(zf.read('AndroidManifest.xml'))
+    return sorted({s[:-len(MICROG_SPOOF_META)] for s in strings if s.endswith(MICROG_SPOOF_META)})
+
+
+def store_microg_problems(apk_path, apps_path):
+    """Why cars could not run this APK with the MicroG the store offers (empty when they can)."""
+    needed = microg_packages(apk_path)
+    if not needed:
+        return [f'no *{MICROG_SPOOF_META} meta-data in AndroidManifest.xml: cannot tell which MicroG it needs']
+    with open(apps_path, encoding='utf-8') as f:
+        offered = {entry.get('packageName') for entry in json.load(f)}
+    return [f'APK needs MicroG {p}, which is not in the store' for p in needed if p not in offered]
+
+
+def _cmd_verify_store_microg(args):
+    problems = store_microg_problems(args.apk, args.apps_json)
+    for problem in problems:
+        print(f'::error::{problem}', file=sys.stderr)
+    if problems:
+        return 1
+    print(f'MicroG in the store: {", ".join(microg_packages(args.apk))}')
+    return 0
 
 
 YOUTUBE_REVISION_FILE = os.path.join(HERE, '..', 'patches', 'src', 'main', 'resources', 'app', 'jaecoo', 'patches',
@@ -1686,6 +1720,10 @@ def main(argv=None):
     p_vy.add_argument('--github-output', help='path to $GITHUB_OUTPUT file')
     p_vy.add_argument('--json-out', help='write verification report JSON to file')
 
+    p_vsm = sub.add_parser('verify-store-microg', help='verify that the store offers the MicroG package an APK needs')
+    p_vsm.add_argument('apk', help='APK path')
+    p_vsm.add_argument('--apps-json', required=True, help='path to JaecooServer server/src/data/apps.json')
+
     p_vtu = sub.add_parser('verify-tiktok-upstream', help='verify package, version and TikTok signature of a download')
     p_vtu.add_argument('apk', help='original TikTok Lite APK path')
     p_vtu.add_argument('--version', required=True, help='version the check found, e.g. 40.4.25')
@@ -1724,6 +1762,8 @@ def main(argv=None):
         return _cmd_verify_vietmap(args)
     if args.cmd == 'verify-youtube':
         return _cmd_verify_youtube(args)
+    if args.cmd == 'verify-store-microg':
+        return _cmd_verify_store_microg(args)
     if args.cmd == 'verify-tiktok-upstream':
         return _cmd_verify_tiktok_upstream(args)
     if args.cmd == 'verify-tiktok':

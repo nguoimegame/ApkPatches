@@ -108,9 +108,15 @@ class StableYouTubeTest(unittest.TestCase):
         self.assertEqual(picked, ('21.35.448', stable))
 
     def test_orders_patch_versions_as_numbers_then_by_date(self):
-        old = self._asset(self._name('2.10.0', cli='2.6.2'), '2026-12-05T00:00:00Z')
-        new = self._asset(self._name('2.10.0'), '2026-12-06T00:00:00Z')
-        self.assertEqual(self._pick(old, new, self._asset(self._name('2.9.0'), '2026-12-07T00:00:00Z'))[1], new)
+        old = self._asset(self._name('1.10.0', cli='2.6.2'), '2026-12-05T00:00:00Z')
+        new = self._asset(self._name('1.10.0'), '2026-12-06T00:00:00Z')
+        self.assertEqual(self._pick(old, new, self._asset(self._name('1.9.0'), '2026-12-07T00:00:00Z'))[1], new)
+
+    def test_skips_builds_that_need_microg_8(self):
+        usable = self._asset(self._name('2.5.0'), '2026-12-05T01:18:21Z')
+        picked = self._pick(self._asset(self._name('2.8.0'), '2026-12-26T01:17:07Z'),
+                            self._asset(self._name('2.9.0'), '2026-12-29T01:17:07Z'), usable)
+        self.assertEqual(picked, ('21.35.448', usable))
 
     def test_ignores_other_apps_and_architectures(self):
         with self.assertRaises(app_updates.SourceError):
