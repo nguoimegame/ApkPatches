@@ -155,6 +155,41 @@ jobs:
           print(app_updates.verify_apk(sys.argv[1], sys.argv[2]))
           " "$RUNNER_TEMP/youtube-upstream.apk" "$YOUTUBE_PACKAGE"
 
+      - name: Validate Cloudflare R2 & JaecooServer secrets
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          JAECOOSERVER_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=(CLOUDFLARE_ACCOUNT_ID)
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || MISSING+=(CLOUDFLARE_API_TOKEN)
+          [ -n "$JAECOOSERVER_TOKEN" ] || MISSING+=(JAECOOSERVER_TOKEN)
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::Thiếu GitHub Secrets để đẩy lên R2 và JaecooServer: ${MISSING[*]}"
+            exit 1
+          fi
+
+      - name: Checkout JaecooServer (beta)
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        uses: actions/checkout@v5
+        with:
+          repository: nguoimegame/JaecooServer
+          ref: beta
+          token: ${{ secrets.JAECOOSERVER_TOKEN }}
+          lfs: false
+          path: jaecooserver
+
+      # Chạy trước khi đăng Pre-release: release tag đã có thì những lần sau bỏ qua bản này.
+      - name: Check the store offers the MicroG this YouTube needs
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
+        run: |
+          python3 -I -X utf8 tools/upstream.py verify-store-microg \
+            "$RUNNER_TEMP/youtube-upstream.apk" \
+            --apps-json jaecooserver/server/src/data/apps.json
+
       - name: Setup Java 21
         uses: actions/setup-java@v5
         with:
@@ -312,23 +347,6 @@ jobs:
               --prerelease
           fi
 
-      - name: Validate Cloudflare R2 & JaecooServer secrets
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          JAECOOSERVER_TOKEN: ${{ secrets.JAECOOSERVER_TOKEN }}
-        run: |
-          set -euo pipefail
-          MISSING=()
-          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || MISSING+=(CLOUDFLARE_ACCOUNT_ID)
-          [ -n "$CLOUDFLARE_API_TOKEN" ] || MISSING+=(CLOUDFLARE_API_TOKEN)
-          [ -n "$JAECOOSERVER_TOKEN" ] || MISSING+=(JAECOOSERVER_TOKEN)
-          if [ "${#MISSING[@]}" -gt 0 ]; then
-            echo "::error::Thiếu GitHub Secrets để đẩy lên R2 và JaecooServer: ${MISSING[*]}"
-            exit 1
-          fi
-
       - name: Upload patched APK to Cloudflare R2 (jaecoo-app)
         if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
         env:
@@ -343,16 +361,6 @@ jobs:
             --content-type "application/vnd.android.package-archive" \
             --remote
           curl -fsI --retry 3 "${R2_PUBLIC_BASE_URL}/${OUT_FILENAME}" | head -n 15
-
-      - name: Checkout JaecooServer (beta)
-        if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
-        uses: actions/checkout@v5
-        with:
-          repository: nguoimegame/JaecooServer
-          ref: beta
-          token: ${{ secrets.JAECOOSERVER_TOKEN }}
-          lfs: false
-          path: jaecooserver
 
       - name: Update apps.json on JaecooServer (beta)
         if: github.event_name != 'workflow_dispatch' || inputs.publish_r2_and_store == true
@@ -403,7 +411,7 @@ jobs:
           set -euo pipefail
           ISSUE_TITLE="[Auto-Patch] YouTube Morphe ${VERSION_NAME} vá tự động thất bại"
           EXISTING=$(gh issue list --state open --search "\"[Auto-Patch] YouTube Morphe ${VERSION_NAME}\" in:title" --json number --jq '.[0].number // empty' || true)
-          BODY="Workflow tự động nhận **YouTube Morphe ${VERSION_NAME}** từ vanced.to nhưng bước build, vá hoặc kiểm tra APK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`; nếu \`verify-youtube\` báo thiếu lớp/hàm Morphe thì bản mới đã đổi \`CastStreams\`, sửa \`MorpheStreams.java\` và \`YOUTUBE_REQUIRED_*\` trong \`tools/upstream.py\`."
+          BODY="Workflow tự động nhận **YouTube Morphe ${VERSION_NAME}** từ vanced.to nhưng bước build, vá hoặc kiểm tra APK bị lỗi.\n\n- Chi tiết log: ${RUN_URL}\n- Cần kiểm tra: secret \`WAZE_KEYSTORE_BASE64\`; nếu \`verify-store-microg\` báo cửa hàng thiếu MicroG thì thêm gói MicroG đó vào \`apps.json\` nhánh beta của JaecooServer rồi chạy lại; nếu \`verify-youtube\` báo thiếu lớp/hàm Morphe thì bản mới đã đổi \`CastStreams\`, sửa \`MorpheStreams.java\` và \`YOUTUBE_REQUIRED_*\` trong \`tools/upstream.py\`."
           if [ -z "$EXISTING" ]; then
             gh issue create --title "$ISSUE_TITLE" --body "$(printf '%b' "$BODY")" || true
           fi

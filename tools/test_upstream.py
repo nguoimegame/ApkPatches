@@ -1419,6 +1419,44 @@ class YouTubeUpstreamTest(unittest.TestCase):
         self.assertNotIn('getDeclaredConstructor', code)
 
 
+class StoreMicrogTest(unittest.TestCase):
+    OLD = 'app.revanced.android.gms'
+    NEW = 'app.morphe.android.gms'
+
+    def _run(self, spoof_packages, store_packages):
+        import test_app_updates
+        elements = [('manifest', [('package', 'app.morphe.android.youtube')])]
+        # The new builds also query the old package, only to tell the user that it is too old.
+        elements += [('package', [('name', p)]) for p in (self.OLD, self.NEW)]
+        for p in spoof_packages:
+            elements += [('meta-data', [('name', f'{p}.SPOOFED_PACKAGE_NAME')]),
+                         ('meta-data', [('name', f'{p}.SPOOFED_PACKAGE_SIGNATURE')])]
+        with tempfile.TemporaryDirectory() as tmp:
+            apk, apps = os.path.join(tmp, 'y.apk'), os.path.join(tmp, 'apps.json')
+            with zipfile.ZipFile(apk, 'w') as zf:
+                zf.writestr('AndroidManifest.xml', test_app_updates._axml(elements))
+            with open(apps, 'w', encoding='utf-8') as f:
+                json.dump([{'id': p, 'packageName': p} for p in store_packages], f)
+            err = io.StringIO()
+            with mock.patch('sys.stderr', err):
+                rc = upstream.main(['verify-store-microg', apk, '--apps-json', apps])
+            return rc, err.getvalue()
+
+    def test_passes_when_the_store_has_the_microg_the_apk_uses(self):
+        self.assertEqual(self._run([self.OLD], [self.OLD])[0], 0)
+        self.assertEqual(self._run([self.NEW], [self.OLD, self.NEW])[0], 0)
+
+    def test_fails_when_the_store_only_has_another_microg(self):
+        rc, err = self._run([self.NEW], [self.OLD])
+        self.assertEqual(rc, 1)
+        self.assertIn(self.NEW, err)
+
+    def test_fails_when_the_apk_names_no_microg(self):
+        rc, err = self._run([], [self.OLD, self.NEW])
+        self.assertEqual(rc, 1)
+        self.assertIn('SPOOFED_PACKAGE_SIGNATURE', err)
+
+
 class TikTokUpstreamTest(unittest.TestCase):
     @staticmethod
     def page(*codes, base='https://sf16-sg.tiktokcdn.com/obj/eden-sg/x_y/z'):
