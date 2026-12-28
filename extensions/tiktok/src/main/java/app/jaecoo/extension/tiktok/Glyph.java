@@ -15,7 +15,7 @@ import android.graphics.drawable.Drawable;
  */
 final class Glyph extends Drawable {
 
-    enum Kind { EXPAND, COLLAPSE, SPLIT, CLOSE, PLAY }
+    enum Kind { EXPAND, COLLAPSE, SPLIT, CLOSE, PLAY, AUTO_NEXT }
 
     private final Kind kind;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -65,6 +65,11 @@ final class Glyph extends Drawable {
                 path.lineTo(18, 18);
                 path.moveTo(18, 6);
                 path.lineTo(6, 18);
+                canvas.drawPath(path, stroke);
+                break;
+            case AUTO_NEXT:
+                corner(6, 11, 12, 5, 18, 11);
+                corner(6, 19, 12, 13, 18, 19);
                 canvas.drawPath(path, stroke);
                 break;
             case PLAY:

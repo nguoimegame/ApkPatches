@@ -41,6 +41,8 @@ public final class TikTokEmbedService extends Service {
     private static final int MAX_EMPTY_PAGES = 3;
     /** How long the card says that no new video came. */
     private static final long NO_MORE_MS = 4000;
+    private static final String PREFS = "jaecoo_embed";
+    private static final String PREF_AUTO_NEXT = "auto_next";
 
     /**
      * The feed and the place in it outlive the service: JaecooApp unbinds whenever JLauncher is left, and coming back
@@ -63,6 +65,7 @@ public final class TikTokEmbedService extends Service {
     private CoverLoader covers;
     private ExecutorService loader;
     private boolean fetching;
+    private boolean autoNext;
     /** The driver asked for a video after the last one: it plays as soon as it is there. */
     private boolean nextWanted;
     private int more = StageUi.MORE_NONE;
@@ -249,6 +252,7 @@ public final class TikTokEmbedService extends Service {
 
     private void show(StageUi stage, boolean away) {
         if (stage != null) {
+            stage.setAutoNext(autoNext);
             stage.setClips(QUEUE.current(), QUEUE.peekNext(), QUEUE.peekPrevious());
             stage.setState(playback.state(), error, away);
             stage.setMore(more);
@@ -269,6 +273,11 @@ public final class TikTokEmbedService extends Service {
             @Override
             public void onStep(int step) {
                 moveBy(step);
+            }
+
+            @Override
+            public void onAutoStep() {
+                autoStep();
             }
 
             @Override
@@ -310,6 +319,11 @@ public final class TikTokEmbedService extends Service {
             @Override
             public void onClose() {
                 tellHost(ITikTokEmbedCallback::onCloseRequested);
+            }
+
+            @Override
+            public void onAutoNext() {
+                setAutoNext(!autoNext);
             }
         };
     }
@@ -367,6 +381,38 @@ public final class TikTokEmbedService extends Service {
         }
         if (panel != null) {
             panel.setMore(state);
+        }
+    }
+
+    private void setAutoNext(boolean on) {
+        autoNext = on;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_AUTO_NEXT, on).apply();
+        playback.setAutoNext(on);
+        apply();
+    }
+
+    /** The slide takes a moment: paused, left or moved on meanwhile, the next video must not start by itself. */
+    private void autoStep() {
+        if (playback != null && playback.ended()) {
+            moveBy(1);
+        }
+    }
+
+    /** With auto scroll on: the next video slides in, or this one plays again when there is none to go to. */
+    private void onVideoEnded() {
+        int target = route.target();
+        StageUi on = target == EmbedContract.SURFACE_PANEL ? panel : target == EmbedContract.SURFACE_CARD ? card : null;
+        if (AutoNext.moves(autoNext, QUEUE.peekNext() != null, on != null && on.busy())) {
+            if (on == null) {
+                autoStep();
+            } else {
+                on.slideNext();
+            }
+            return;
+        }
+        playback.replay();
+        if (QUEUE.needsMore()) {
+            fetch(false, 0);
         }
     }
 
@@ -516,7 +562,19 @@ public final class TikTokEmbedService extends Service {
             public void onFailed() {
                 onVideoFailed();
             }
+
+            @Override
+            public void onEnded() {
+                // Posted: moving on changes the player, which is still handing out its events here.
+                post(() -> {
+                    if (playback != null && playback.ended()) {
+                        onVideoEnded();
+                    }
+                });
+            }
         });
+        autoNext = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_AUTO_NEXT, false);
+        playback.setAutoNext(autoNext);
         keys = MediaKeys.create(this, new MediaKeys.Controls() {
             @Override
             public void play() {
