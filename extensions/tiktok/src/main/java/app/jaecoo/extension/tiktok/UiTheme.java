@@ -16,13 +16,17 @@ final class UiTheme {
     final int accent;
     /** The panel is in the host's split screen. */
     final boolean inSplit;
+    /** The card sits in a row of the host that moves sideways. */
+    final boolean rowDrag;
     private final boolean vietnamese;
     private final float unit;
     private final float corner;
 
-    private UiTheme(int accent, boolean vietnamese, float unit, float corner, boolean inSplit) {
+    private UiTheme(int accent, boolean vietnamese, float unit, float corner, boolean inSplit,
+                    boolean rowDrag) {
         this.accent = accent;
         this.inSplit = inSplit;
+        this.rowDrag = rowDrag;
         this.vietnamese = vietnamese;
         this.unit = unit;
         this.corner = corner;
@@ -34,7 +38,7 @@ final class UiTheme {
         float corner = c.getFloat(EmbedContract.CONFIG_CORNER, 0f);
         return new UiTheme(c.getInt(EmbedContract.CONFIG_ACCENT, DEFAULT_ACCENT), locale.startsWith("vi"),
             density * clampScale(c.getFloat(EmbedContract.CONFIG_SCALE, 1f)), corner > 0f ? corner : 0f,
-            c.getBoolean(EmbedContract.CONFIG_IN_SPLIT, false));
+            c.getBoolean(EmbedContract.CONFIG_IN_SPLIT, false), c.getBoolean(EmbedContract.CONFIG_ROW_DRAG, false));
     }
 
     /** The host's scale, kept between 0.75 and 2; missing or broken is 1. */

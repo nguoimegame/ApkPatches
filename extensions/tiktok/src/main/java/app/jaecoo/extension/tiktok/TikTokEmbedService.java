@@ -277,6 +277,11 @@ public final class TikTokEmbedService extends Service {
             }
 
             @Override
+            public void onRowDrag(int phase, int value) {
+                tellHost(cb -> cb.onRowDrag(phase, value));
+            }
+
+            @Override
             public void onRetry() {
                 refreshFeed();
                 apply();

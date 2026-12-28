@@ -36,6 +36,9 @@ final class StageUi {
 
         void onLongPress();
 
+        /** A sideways swipe on the card, for the host's card row (EmbedContract.DRAG_*). */
+        void onRowDrag(int phase, int value);
+
         void onRetry();
 
         void onOpenApp();
@@ -72,7 +75,7 @@ final class StageUi {
     private final CoverLoader covers;
     private final Context context;
 
-    private final FrameLayout root;
+    private final RowDragLayout root;
     private final ImageView backdrop;
     private final FrameLayout page;
     private final TextureView video;
@@ -110,7 +113,7 @@ final class StageUi {
         this.isPanel = isPanel;
         this.covers = covers;
         this.actions = actions;
-        root = new FrameLayout(context);
+        root = new RowDragLayout(context, actions::onRowDrag);
         root.setBackgroundColor(BACKGROUND);
         backdrop = image();
         backdrop.setAlpha(BACKDROP_ALPHA);
@@ -182,6 +185,7 @@ final class StageUi {
     void setTheme(UiTheme theme) {
         this.theme = theme;
         theme.round(root);
+        root.setRowDrag(!isPanel && theme.rowDrag);
         int pad = theme.dp(12);
         caption.setPadding(pad, theme.dp(28), pad, pad);
         message.setPadding(pad, pad, pad, pad);

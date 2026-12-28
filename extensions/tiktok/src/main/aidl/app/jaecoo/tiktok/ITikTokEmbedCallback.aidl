@@ -27,4 +27,9 @@ oneway interface ITikTokEmbedCallback {
 
     // The split button of the card or panel: JaecooApp shows the video beside the map in JLauncher's split screen.
     void onSplitRequested();
+
+    // Since apiVersion 2, only while hostConfig has "row_drag" = true: a sideways swipe on the card, which JaecooApp's
+    // card row follows (the touch never reaches JaecooApp's window). phase: 0 start (value 0), 1 move (value: pixels
+    // since the start, right is positive), 2 end (value: speed in pixels per second, 0 when cancelled).
+    void onRowDrag(int phase, int value);
 }

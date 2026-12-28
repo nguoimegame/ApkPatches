@@ -1,11 +1,11 @@
 package app.jaecoo.extension.tiktok;
 
 /**
- * Constants of the JaecooApp ↔ patched TikTok contract, version 1. The same values live in JaecooApp's
+ * Constants of the JaecooApp ↔ patched TikTok contract, version 2. The same values live in JaecooApp's
  * TikTokEmbedContract; see ../JaecooApp/docs/tiktok-embed-contract.md.
  */
 public final class EmbedContract {
-    public static final int API_VERSION = 1;
+    public static final int API_VERSION = 2;
 
     public static final int SURFACE_CARD = 0;
     public static final int SURFACE_PANEL = 1;
@@ -30,6 +30,14 @@ public final class EmbedContract {
     public static final String CONFIG_CORNER = "corner";
     /** True while the panel surface sits in the host's split screen: only its close button is drawn. */
     public static final String CONFIG_IN_SPLIT = "in_split";
+
+    /** Boolean: the card sits in a row that moves sideways, so sideways swipes on it go to the host (onRowDrag). */
+    public static final String CONFIG_ROW_DRAG = "row_drag";
+
+    /** Phases of onRowDrag: value is 0, the pixels since the start, the speed in pixels per second. */
+    public static final int DRAG_START = 0;
+    public static final int DRAG_MOVE = 1;
+    public static final int DRAG_END = 2;
 
     /** The only package allowed to call the embed service. */
     public static final String HOST_PACKAGE = "com.example.jaecooapp";

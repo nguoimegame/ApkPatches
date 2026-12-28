@@ -38,6 +38,9 @@ final class CardUi {
 
         void onLongPress();
 
+        /** A sideways swipe, for the host's card row (EmbedContract.DRAG_*). */
+        void onRowDrag(int phase, int value);
+
         void onSignIn();
 
         /** The player took the list's place: the host's search field goes away. */
@@ -55,7 +58,7 @@ final class CardUi {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private UiTheme theme;
-    private final FrameLayout root;
+    private final RowDragLayout root;
     private final LinearLayout listPane;
     private final BrowsePane browse;
     /** The host's buttons in the list header (split, expand or collapse, close...). */
@@ -98,7 +101,7 @@ final class CardUi {
         this.playback = playback;
         this.actions = actions;
 
-        root = new FrameLayout(context);
+        root = new RowDragLayout(context, actions::onRowDrag);
         View.OnLongClickListener longPress = v -> {
             actions.onLongPress();
             return true;
@@ -223,6 +226,11 @@ final class CardUi {
 
     TextureView videoView() {
         return video;
+    }
+
+    /** The host's row moves sideways: it gets the sideways swipes. */
+    void setRowDrag(boolean enabled) {
+        root.setRowDrag(enabled);
     }
 
     void setTheme(UiTheme newTheme) {

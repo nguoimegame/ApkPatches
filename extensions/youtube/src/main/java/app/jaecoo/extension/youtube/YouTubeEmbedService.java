@@ -210,6 +210,7 @@ public final class YouTubeEmbedService extends Service {
         } else {
             card = new CardUi(ui, theme, feed, thumbs, loader, suggester, playback, cardActions());
             card.setPanelOpen(route.isPanelOpen());
+            card.setRowDrag(rowDrag(config));
             host.setView(card.root(), width, height);
             cardHost = host;
         }
@@ -239,9 +240,14 @@ public final class YouTubeEmbedService extends Service {
         } else if (cardHost != null) {
             cardHost.relayout(width, height);
             if (card != null && config != null) {
+                card.setRowDrag(rowDrag(config));
                 card.setTheme(UiTheme.from(config, card.root().getResources().getDisplayMetrics().density));
             }
         }
+    }
+
+    private static boolean rowDrag(Bundle config) {
+        return config != null && config.getBoolean(EmbedContract.CONFIG_ROW_DRAG, false);
     }
 
     private static String cut(String query) {
@@ -368,6 +374,11 @@ public final class YouTubeEmbedService extends Service {
             @Override
             public void onLongPress() {
                 tellHost(IYouTubeEmbedCallback::onLongPress);
+            }
+
+            @Override
+            public void onRowDrag(int phase, int value) {
+                tellHost(cb -> cb.onRowDrag(phase, value));
             }
 
             @Override
